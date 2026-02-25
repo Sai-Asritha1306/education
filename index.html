@@ -1,0 +1,1822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EduPulse — Student Performance Management</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600;700;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import {
+    getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+    signOut, onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import {
+    getFirestore, collection, addDoc, getDocs, deleteDoc, doc,
+    query, orderBy, serverTimestamp, setDoc, getDoc
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyDr58CC7LUZUTLTEVeMeXzZ0hbvbmzoNhs",
+    authDomain: "edupulse-d965d.firebaseapp.com",
+    projectId: "edupulse-d965d",
+    storageBucket: "edupulse-d965d.firebasestorage.app",
+    messagingSenderId: "364818598854",
+    appId: "1:364818598854:web:0793705150d31d98d0c0c7",
+    measurementId: "G-8N52MLBLSL"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  // ── Auth state ──
+  onAuthStateChanged(auth, (user) => { window._firebaseUser = user; });
+
+  // ── Sign In ──
+  window.firebaseSignIn = async (email, password) => {
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      return { user: cred.user, error: null };
+    } catch (err) {
+      const bad = ['auth/user-not-found','auth/wrong-password','auth/invalid-credential','auth/invalid-email'];
+      return { user: null, error: bad.includes(err.code) ? 'Email or password is incorrect' : err.message };
+    }
+  };
+
+  // ── Sign Up ──
+  window.firebaseSignUp = async (email, password) => {
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      // Save user profile to Firestore
+      await setDoc(doc(db, 'users', cred.user.uid), {
+        email: cred.user.email,
+        displayName: cred.user.email.split('@')[0],
+        plan: 'Free',
+        createdAt: serverTimestamp()
+      });
+      return { user: cred.user, error: null };
+    } catch (err) {
+      if (err.code === 'auth/email-already-in-use') return { user: null, error: 'User already exists. Please sign in' };
+      if (err.code === 'auth/weak-password') return { user: null, error: 'Password should be at least 6 characters' };
+      if (err.code === 'auth/invalid-email') return { user: null, error: 'Please enter a valid email address' };
+      return { user: null, error: err.message };
+    }
+  };
+
+  // ── Sign Out ──
+  window.firebaseSignOut = async () => {
+    try { await signOut(auth); return { error: null }; }
+    catch (err) { return { error: err.message }; }
+  };
+
+  // ══════════════════ FIRESTORE HELPERS ══════════════════
+
+  function uid() { return window._firebaseUser?.uid; }
+  function userCol(sub) { return collection(db, 'users', uid(), sub); }
+
+  // ── FOLDERS ──
+  window.fsCreateFolder = async (name) => {
+    const ref = await addDoc(userCol('folders'), { name, createdAt: serverTimestamp() });
+    return { id: ref.id, name, createdAt: new Date() };
+  };
+  window.fsGetFolders = async () => {
+    const snap = await getDocs(query(userCol('folders'), orderBy('createdAt','desc')));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
+  window.fsDeleteFolder = async (id) => { await deleteDoc(doc(db,'users',uid(),'folders',id)); };
+
+  // ── FILES ──
+  window.fsCreateFile = async (name, folderId, size) => {
+    const data = { name, size, createdAt: serverTimestamp() };
+    if (folderId) data.folderId = folderId;
+    const ref = await addDoc(userCol('files'), data);
+    return { id: ref.id, ...data, createdAt: new Date() };
+  };
+  window.fsGetFiles = async () => {
+    const snap = await getDocs(query(userCol('files'), orderBy('createdAt','desc')));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
+  window.fsDeleteFile = async (id) => { await deleteDoc(doc(db,'users',uid(),'files',id)); };
+
+  // ── NOTES ──
+  window.fsCreateNote = async (title, content) => {
+    const data = { title, content: content||'', createdAt: serverTimestamp() };
+    const ref = await addDoc(userCol('notes'), data);
+    return { id: ref.id, ...data, createdAt: new Date() };
+  };
+  window.fsGetNotes = async () => {
+    const snap = await getDocs(query(userCol('notes'), orderBy('createdAt','desc')));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
+  window.fsDeleteNote = async (id) => { await deleteDoc(doc(db,'users',uid(),'notes',id)); };
+
+  // ── TEAM MEMBERS ──
+  window.fsCreateMember = async (name, role) => {
+    const data = { name, role: role||'', createdAt: serverTimestamp() };
+    const ref = await addDoc(userCol('teamMembers'), data);
+    return { id: ref.id, ...data, createdAt: new Date() };
+  };
+  window.fsGetMembers = async () => {
+    const snap = await getDocs(query(userCol('teamMembers'), orderBy('createdAt','desc')));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
+  window.fsDeleteMember = async (id) => { await deleteDoc(doc(db,'users',uid(),'teamMembers',id)); };
+</script>
+
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --ink:#09090f; --ink2:#12122a; --ink3:#1c1c3a;
+  --bone:#f7f6f3; --snow:#ffffff; --muted:#7c7c9a;
+  --border:rgba(255,255,255,0.08);
+  --lime:#b8ff35; --cyan:#00e5ff; --violet:#9b6dff;
+  --rose:#ff4d8d; --amber:#ffb800; --emerald:#00d68f;
+  --good:#00d68f; --avg:#ffb800; --poor:#ff4d6d;
+  --grad-lime:linear-gradient(135deg,#b8ff35,#6fcf00);
+  --grad-cyan:linear-gradient(135deg,#00e5ff,#006fff);
+  --grad-violet:linear-gradient(135deg,#9b6dff,#5b21b6);
+  --grad-rose:linear-gradient(135deg,#ff4d8d,#ff1744);
+  --grad-good:linear-gradient(135deg,#00d68f,#00a86b);
+  --grad-avg:linear-gradient(135deg,#ffb800,#ff7a00);
+  --grad-poor:linear-gradient(135deg,#ff4d6d,#c9184a);
+}
+html{scroll-behavior:smooth}
+body{font-family:'Instrument Sans',system-ui,sans-serif;background:var(--bone);color:var(--ink);overflow-x:hidden;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4,.display{font-family:'Bricolage Grotesque',system-ui,sans-serif}
+.page{display:none;min-height:100vh}
+.page.active{display:block}
+
+/* ══════ LANDING ══════ */
+#landing{background:var(--ink2);color:var(--bone);overflow:hidden;position:relative}
+#landing::before{content:'';position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse 70% 60% at 85% 20%,rgba(0,229,255,0.10) 0%,transparent 65%),
+    radial-gradient(ellipse 55% 50% at 10% 70%,rgba(184,255,53,0.08) 0%,transparent 60%),
+    radial-gradient(ellipse 45% 40% at 50% 100%,rgba(155,109,255,0.07) 0%,transparent 60%);z-index:0;}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:22px 64px;position:sticky;top:0;z-index:200;background:rgba(18,18,42,0.82);backdrop-filter:blur(24px);border-bottom:1px solid var(--border);}
+.nav-logo{font-family:'Bricolage Grotesque',sans-serif;font-size:1.55rem;font-weight:800;letter-spacing:-1.2px;background:var(--grad-lime);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.nav-center{display:flex;gap:36px}
+.nav-center a{color:rgba(247,246,243,0.55);font-size:.875rem;font-weight:500;text-decoration:none;cursor:pointer;transition:color .2s;}
+.nav-center a:hover{color:var(--lime)}
+.nav-right{display:flex;gap:12px;align-items:center}
+.btn-ghost{padding:9px 22px;border-radius:100px;font-family:'Bricolage Grotesque',sans-serif;font-weight:600;font-size:.85rem;border:1.5px solid rgba(247,246,243,0.18);background:transparent;color:rgba(247,246,243,0.7);cursor:pointer;transition:all .22s;}
+.btn-ghost:hover{border-color:var(--lime);color:var(--lime)}
+.btn-lime{padding:10px 26px;border-radius:100px;font-family:'Bricolage Grotesque',sans-serif;font-weight:700;font-size:.88rem;border:none;background:var(--lime);color:var(--ink);cursor:pointer;transition:all .25s;box-shadow:0 4px 20px rgba(184,255,53,.3);}
+.btn-lime:hover{transform:translateY(-2px);box-shadow:0 8px 32px rgba(184,255,53,.4)}
+.hero{padding:90px 64px 80px;display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center;min-height:90vh;position:relative;z-index:1;}
+.hero-badge{display:inline-flex;align-items:center;gap:8px;background:rgba(184,255,53,0.10);border:1px solid rgba(184,255,53,0.22);color:var(--lime);padding:7px 18px;border-radius:100px;font-size:.72rem;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;margin-bottom:30px;}
+.hero-badge-dot{width:6px;height:6px;border-radius:50%;background:var(--lime);animation:dot-pulse 2.2s ease-in-out infinite}
+@keyframes dot-pulse{0%,100%{box-shadow:0 0 0 0 rgba(184,255,53,.6)}60%{box-shadow:0 0 0 7px rgba(184,255,53,0)}}
+.hero-h1{font-size:clamp(3rem,5.2vw,5.8rem);font-weight:800;line-height:.96;letter-spacing:-3.5px;margin-bottom:26px;}
+.hero-h1 .t1{display:block;color:var(--bone)}
+.hero-h1 .t2{display:block;background:linear-gradient(135deg,var(--lime) 0%,var(--cyan) 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.hero-h1 .t3{display:block;background:linear-gradient(135deg,var(--rose) 0%,var(--amber) 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.hero-sub{font-size:1.05rem;color:rgba(247,246,243,0.52);line-height:1.78;max-width:480px;margin-bottom:44px;}
+.hero-ctas{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:52px}
+.btn-hero-primary{padding:16px 38px;border-radius:100px;font-family:'Bricolage Grotesque',sans-serif;font-weight:700;font-size:1rem;border:none;background:var(--grad-lime);color:var(--ink);cursor:pointer;transition:all .28s;box-shadow:0 8px 32px rgba(184,255,53,.28);position:relative;overflow:hidden;}
+.btn-hero-primary::after{content:'';position:absolute;inset:0;background:linear-gradient(rgba(255,255,255,.14),transparent)}
+.btn-hero-primary:hover{transform:translateY(-3px);box-shadow:0 16px 48px rgba(184,255,53,.38)}
+.btn-hero-outline{padding:16px 38px;border-radius:100px;font-family:'Bricolage Grotesque',sans-serif;font-weight:600;font-size:1rem;border:1.5px solid rgba(0,229,255,.3);background:rgba(0,229,255,.06);color:var(--cyan);cursor:pointer;transition:all .28s;}
+.btn-hero-outline:hover{border-color:var(--cyan);background:rgba(0,229,255,.12);transform:translateY(-3px)}
+.trust-row{display:flex;gap:24px;flex-wrap:wrap}
+.trust-item{display:flex;align-items:center;gap:8px;font-size:.8rem;color:rgba(247,246,243,0.4);font-weight:500;}
+.trust-check{width:18px;height:18px;border-radius:50%;background:rgba(0,214,143,.15);border:1px solid rgba(0,214,143,.3);display:flex;align-items:center;justify-content:center;color:var(--emerald);font-size:.6rem;flex-shrink:0;}
+.hero-visual{position:relative;height:520px}
+.hv-card{position:absolute;background:var(--snow);border-radius:20px;box-shadow:0 24px 72px rgba(0,0,0,.45);padding:22px;overflow:hidden;}
+.hv-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px}
+.hvc-main{width:340px;top:0;right:0}
+.hvc-main::before{background:linear-gradient(90deg,var(--good),var(--cyan))}
+.hvc-score{width:188px;top:100px;left:0}
+.hvc-score::before{background:linear-gradient(90deg,var(--violet),var(--rose))}
+.hvc-pie{width:170px;bottom:20px;right:10px}
+.hvc-pie::before{background:linear-gradient(90deg,var(--amber),var(--rose))}
+.hv-card-title{font-family:'Bricolage Grotesque',sans-serif;font-size:.82rem;font-weight:700;color:var(--ink);margin-bottom:14px}
+.hv-bar-row{margin:7px 0}
+.hv-bar-label{display:flex;justify-content:space-between;font-size:.7rem;color:#777;margin-bottom:3px}
+.hv-bar-track{height:7px;background:#f0f0f0;border-radius:100px;overflow:hidden}
+.hv-bar-fill{height:100%;border-radius:100px}
+.hv-pills{display:flex;gap:7px;margin-top:14px;flex-wrap:wrap}
+.hv-pill{padding:3px 11px;border-radius:100px;font-size:.7rem;font-weight:700}
+.hv-pill.g{background:#dcfce7;color:#15803d}
+.hv-pill.a{background:#fef3c7;color:#b45309}
+.hv-pill.p{background:#ffe4e6;color:#be123c}
+.hvc-big{font-family:'Bricolage Grotesque',sans-serif;font-size:3rem;font-weight:800;color:var(--ink);line-height:1}
+.hvc-label{font-size:.7rem;color:#aaa;margin-top:3px;font-weight:600}
+.hvc-mini-pie{display:flex;align-items:center;gap:14px}
+.hvc-legend{display:flex;flex-direction:column;gap:5px}
+.hvc-leg-item{display:flex;align-items:center;gap:6px;font-size:.68rem;color:#666;font-weight:600}
+.hvc-leg-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.glow-blob{position:absolute;border-radius:50%;pointer-events:none;filter:blur(80px);opacity:.18;animation:blob-drift 8s ease-in-out infinite;}
+.gb1{width:320px;height:320px;background:var(--lime);top:-60px;right:80px;animation-delay:0s}
+.gb2{width:280px;height:280px;background:var(--cyan);bottom:40px;left:-40px;animation-delay:-3s}
+.gb3{width:200px;height:200px;background:var(--violet);top:200px;left:300px;animation-delay:-5s}
+@keyframes blob-drift{0%,100%{transform:translate(0,0) scale(1)}33%{transform:translate(20px,-20px) scale(1.05)}66%{transform:translate(-15px,15px) scale(.97)}}
+.feature-strip{padding:100px 64px;background:var(--ink);position:relative;}
+.feature-strip::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(184,255,53,.2),rgba(0,229,255,.2),transparent);}
+.section-eyebrow{display:inline-flex;align-items:center;gap:10px;font-size:.72rem;font-weight:700;letter-spacing:3px;text-transform:uppercase;color:var(--cyan);margin-bottom:18px;}
+.section-eyebrow::before{content:'';width:22px;height:1.5px;background:var(--cyan)}
+.section-h2{font-size:clamp(2rem,3.5vw,3.4rem);font-weight:800;letter-spacing:-2px;line-height:1.06;color:var(--bone);margin-bottom:64px;}
+.section-h2 em{font-style:normal;background:linear-gradient(135deg,var(--lime),var(--cyan));-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.features-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.feat-card{background:var(--ink3);border-radius:24px;padding:32px 28px;border:1px solid rgba(255,255,255,0.06);position:relative;overflow:hidden;cursor:default;transition:transform .32s cubic-bezier(.34,1.4,.64,1),border-color .28s,box-shadow .28s;}
+.feat-card::after{content:'';position:absolute;inset:0;border-radius:24px;opacity:0;transition:opacity .3s;pointer-events:none;}
+.feat-card:hover{transform:translateY(-8px)}
+.feat-card:hover::after{opacity:1}
+.feat-lime::after{background:radial-gradient(circle at 50% 0%,rgba(184,255,53,0.07),transparent 65%)}
+.feat-cyan::after{background:radial-gradient(circle at 50% 0%,rgba(0,229,255,0.07),transparent 65%)}
+.feat-violet::after{background:radial-gradient(circle at 50% 0%,rgba(155,109,255,0.07),transparent 65%)}
+.feat-rose::after{background:radial-gradient(circle at 50% 0%,rgba(255,77,141,0.07),transparent 65%)}
+.feat-amber::after{background:radial-gradient(circle at 50% 0%,rgba(255,184,0,0.07),transparent 65%)}
+.feat-emerald::after{background:radial-gradient(circle at 50% 0%,rgba(0,214,143,0.07),transparent 65%)}
+.feat-lime:hover{box-shadow:0 20px 56px rgba(184,255,53,.1);border-color:rgba(184,255,53,.15)}
+.feat-cyan:hover{box-shadow:0 20px 56px rgba(0,229,255,.1);border-color:rgba(0,229,255,.15)}
+.feat-violet:hover{box-shadow:0 20px 56px rgba(155,109,255,.1);border-color:rgba(155,109,255,.15)}
+.feat-rose:hover{box-shadow:0 20px 56px rgba(255,77,141,.1);border-color:rgba(255,77,141,.15)}
+.feat-amber:hover{box-shadow:0 20px 56px rgba(255,184,0,.1);border-color:rgba(255,184,0,.15)}
+.feat-emerald:hover{box-shadow:0 20px 56px rgba(0,214,143,.1);border-color:rgba(0,214,143,.15)}
+.feat-icon-wrap{width:50px;height:50px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:1.5rem;margin-bottom:22px;}
+.feat-lime .feat-icon-wrap{background:rgba(184,255,53,.1)}
+.feat-cyan .feat-icon-wrap{background:rgba(0,229,255,.1)}
+.feat-violet .feat-icon-wrap{background:rgba(155,109,255,.1)}
+.feat-rose .feat-icon-wrap{background:rgba(255,77,141,.1)}
+.feat-amber .feat-icon-wrap{background:rgba(255,184,0,.1)}
+.feat-emerald .feat-icon-wrap{background:rgba(0,214,143,.1)}
+.feat-card h3{color:var(--bone);font-size:1.1rem;font-weight:700;margin-bottom:10px}
+.feat-card p{color:rgba(247,246,243,.42);font-size:.86rem;line-height:1.7}
+.feat-tag{display:inline-block;margin-top:18px;padding:3px 13px;border-radius:100px;font-size:.7rem;font-weight:700;}
+.feat-lime .feat-tag{background:rgba(184,255,53,.1);color:var(--lime)}
+.feat-cyan .feat-tag{background:rgba(0,229,255,.1);color:var(--cyan)}
+.feat-violet .feat-tag{background:rgba(155,109,255,.1);color:var(--violet)}
+.feat-rose .feat-tag{background:rgba(255,77,141,.1);color:var(--rose)}
+.feat-amber .feat-tag{background:rgba(255,184,0,.1);color:var(--amber)}
+.feat-emerald .feat-tag{background:rgba(0,214,143,.1);color:var(--emerald)}
+.stats-band{padding:88px 64px;background:linear-gradient(135deg,#0a1628 0%,#0d1f2d 40%,#0a1222 100%);display:grid;grid-template-columns:repeat(4,1fr);position:relative;overflow:hidden;}
+.stats-band::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 60% 60% at 50% 50%,rgba(184,255,53,.05),transparent 70%);pointer-events:none;}
+.stats-band::after{content:'';position:absolute;top:0;left:0;right:0;height:1.5px;background:linear-gradient(90deg,transparent,var(--lime),var(--cyan),transparent);}
+.stat-cell{text-align:center;padding:16px;position:relative}
+.stat-cell:not(:last-child)::after{content:'';position:absolute;right:0;top:15%;bottom:15%;width:1px;background:rgba(255,255,255,.07);}
+.stat-number{font-family:'Bricolage Grotesque',sans-serif;font-size:clamp(2.8rem,4.5vw,4.8rem);font-weight:800;letter-spacing:-3px;line-height:1;margin-bottom:8px;}
+.sn-lime{background:linear-gradient(135deg,var(--lime),#90d000);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.sn-cyan{background:linear-gradient(135deg,var(--cyan),#0070ff);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.sn-rose{background:linear-gradient(135deg,var(--rose),var(--amber));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.sn-violet{background:linear-gradient(135deg,var(--violet),#4c00b0);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-desc{color:rgba(247,246,243,.45);font-size:.86rem;font-weight:500}
+.how-section{padding:104px 64px;background:var(--ink2);position:relative}
+.how-section::before{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 50% 60% at 80% 50%,rgba(155,109,255,0.06),transparent 65%);}
+.steps-row{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;position:relative;margin-top:8px}
+.steps-connector{position:absolute;top:52px;left:18%;right:18%;height:1px;background:linear-gradient(90deg,rgba(184,255,53,.2),rgba(0,229,255,.2),rgba(155,109,255,.2));pointer-events:none;}
+.step-block{padding:24px 32px 32px;text-align:center}
+.step-orb{width:80px;height:80px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:'Bricolage Grotesque',sans-serif;font-size:1.6rem;font-weight:800;margin:0 auto 26px;position:relative;z-index:1;transition:transform .3s cubic-bezier(.34,1.4,.64,1);}
+.step-block:hover .step-orb{transform:scale(1.12) translateY(-4px)}
+.so1{background:rgba(184,255,53,.1);border:2px solid rgba(184,255,53,.25);color:var(--lime)}
+.so2{background:rgba(0,229,255,.1);border:2px solid rgba(0,229,255,.25);color:var(--cyan)}
+.so3{background:rgba(155,109,255,.1);border:2px solid rgba(155,109,255,.25);color:var(--violet)}
+.step-block h3{font-size:1.1rem;font-weight:700;color:var(--bone);margin-bottom:10px}
+.step-block p{color:rgba(247,246,243,.42);font-size:.86rem;line-height:1.68}
+.cta-section{padding:120px 64px;background:var(--ink);text-align:center;position:relative;overflow:hidden;}
+.cta-section::before{content:'';position:absolute;width:600px;height:600px;border-radius:50%;left:50%;top:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(184,255,53,.06) 0%,rgba(0,229,255,.04) 40%,transparent 70%);pointer-events:none;}
+.cta-box{background:var(--ink3);border:1px solid rgba(255,255,255,.07);border-radius:36px;padding:72px 56px;max-width:800px;margin:0 auto;box-shadow:0 48px 120px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.06);position:relative;overflow:hidden;}
+.cta-box::before{content:'';position:absolute;top:0;left:8%;right:8%;height:1.5px;background:linear-gradient(90deg,transparent,var(--lime),var(--cyan),transparent);}
+.cta-box h2{font-size:clamp(2rem,3.8vw,3.6rem);font-weight:800;letter-spacing:-2px;line-height:1.06;color:var(--bone);margin-bottom:18px;}
+.cta-box h2 em{font-style:normal;background:linear-gradient(135deg,var(--lime),var(--cyan));-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.cta-box p{color:rgba(247,246,243,.45);font-size:.98rem;margin-bottom:38px;max-width:440px;margin-left:auto;margin-right:auto;line-height:1.7}
+.cta-btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+footer{padding:44px 64px;background:var(--ink2);border-top:1px solid rgba(255,255,255,.06);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;}
+.footer-logo{font-family:'Bricolage Grotesque',sans-serif;font-size:1.15rem;font-weight:800;background:var(--grad-lime);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+footer p{color:rgba(247,246,243,.28);font-size:.8rem}
+.footer-links{display:flex;gap:24px}
+.footer-links a{color:rgba(247,246,243,.3);font-size:.8rem;text-decoration:none;transition:color .2s;cursor:pointer}
+.footer-links a:hover{color:var(--lime)}
+
+/* ══════ AUTH MODAL ══════ */
+.modal-back{display:none;position:fixed;inset:0;z-index:9000;background:rgba(9,9,15,0.78);backdrop-filter:blur(16px);align-items:center;justify-content:center;padding:16px;}
+.modal-back.open{display:flex}
+.modal-card{background:var(--snow);border-radius:28px;padding:48px 44px 40px;width:min(480px,100%);position:relative;box-shadow:0 60px 140px rgba(0,0,0,.55);animation:mIn .42s cubic-bezier(.34,1.4,.64,1);}
+@keyframes mIn{from{opacity:0;transform:scale(.9) translateY(24px)}to{opacity:1;transform:none}}
+.modal-card::before{content:'';position:absolute;top:0;left:8%;right:8%;height:2px;background:linear-gradient(90deg,transparent,var(--violet),var(--cyan),transparent);border-radius:100px;}
+.modal-x{position:absolute;top:18px;right:18px;width:34px;height:34px;border-radius:50%;border:1.5px solid #e8e8e8;background:transparent;cursor:pointer;color:#aaa;font-size:.9rem;display:flex;align-items:center;justify-content:center;transition:all .2s;}
+.modal-x:hover{background:#f5f5f5;color:var(--ink);transform:rotate(90deg)}
+.modal-heading{text-align:center;margin-bottom:28px}
+.modal-heading h3{font-size:1.6rem;font-weight:800;color:var(--ink);letter-spacing:-.8px;margin-bottom:4px}
+.modal-heading p{font-size:.84rem;color:#aaa}
+.mtabs{display:flex;gap:4px;background:#f5f5f5;border-radius:12px;padding:4px;margin-bottom:28px}
+.mtab{flex:1;padding:10px;border-radius:8px;border:none;background:none;font-family:'Bricolage Grotesque',sans-serif;font-size:.88rem;font-weight:700;cursor:pointer;color:#aaa;transition:all .2s;}
+.mtab.active{background:var(--snow);color:var(--ink);box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.role-row{display:flex;gap:10px;margin-bottom:22px}
+.rpill{flex:1;padding:14px 10px;border-radius:14px;border:2px solid #ebebeb;background:transparent;cursor:pointer;text-align:center;transition:all .22s;}
+.rpill .ri{font-size:1.9rem;display:block;margin-bottom:6px}
+.rpill .rl{font-size:.78rem;font-weight:700;color:#aaa}
+.rpill.on-teacher{border-color:var(--violet);background:rgba(155,109,255,.07)}
+.rpill.on-teacher .rl{color:var(--violet)}
+.rpill.on-student{border-color:var(--cyan);background:rgba(0,229,255,.07)}
+.rpill.on-student .rl{color:var(--cyan)}
+.fg{margin-bottom:15px}
+.fg label{display:block;font-size:.72rem;font-weight:700;color:#aaa;letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px}
+.fg input,.fg textarea,.fg select{width:100%;padding:13px 16px;border-radius:12px;border:1.5px solid #e8e8e8;background:#fafafa;font-family:'Instrument Sans',sans-serif;font-size:.93rem;color:var(--ink);outline:none;transition:all .22s;resize:vertical;}
+.fg input::placeholder,.fg textarea::placeholder{color:#c8c8c8}
+.fg input:focus,.fg textarea:focus,.fg select:focus{border-color:var(--cyan);background:var(--snow);box-shadow:0 0 0 3px rgba(0,229,255,.1)}
+.fg textarea{min-height:90px}
+.submit-btn{width:100%;padding:15px;border-radius:12px;border:none;font-family:'Bricolage Grotesque',sans-serif;font-size:.95rem;font-weight:700;cursor:pointer;transition:all .25s;margin-top:8px;display:flex;align-items:center;justify-content:center;gap:8px;}
+.submit-btn:disabled{opacity:.6;cursor:not-allowed;transform:none!important}
+.sb-teacher{background:var(--grad-violet);color:white;box-shadow:0 8px 24px rgba(155,109,255,.3)}
+.sb-student{background:var(--grad-cyan);color:var(--ink);box-shadow:0 8px 24px rgba(0,229,255,.25)}
+.submit-btn:not(:disabled):hover{transform:translateY(-2px);filter:brightness(1.08)}
+.auth-error{display:none;background:#fff1f2;border:1.5px solid #fecdd3;color:#be123c;border-radius:10px;padding:11px 14px;font-size:.83rem;font-weight:600;margin-top:12px;animation:errIn .28s ease;}
+.auth-error.show{display:flex;align-items:center;gap:8px}
+@keyframes errIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,.3);border-top-color:white;border-radius:50%;animation:spin .7s linear infinite;flex-shrink:0;}
+.sb-student .spinner{border-color:rgba(9,9,15,.2);border-top-color:var(--ink)}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ══════ TEACHER DASHBOARD ══════ */
+#teacher-dash{background:#f1f0f8;display:none}
+#teacher-dash.active{display:block}
+.dash-wrap{display:grid;grid-template-columns:256px 1fr;min-height:100vh}
+.sidebar{background:var(--ink2);display:flex;flex-direction:column;padding:24px 16px;position:sticky;top:0;height:100vh;overflow-y:auto;}
+.sb-logo{font-family:'Bricolage Grotesque',sans-serif;font-size:1.4rem;font-weight:800;background:var(--grad-lime);-webkit-background-clip:text;-webkit-text-fill-color:transparent;padding:8px 12px;letter-spacing:-.8px;margin-bottom:20px;}
+.sb-group-label{font-size:.65rem;font-weight:700;color:rgba(247,246,243,.2);letter-spacing:2.5px;text-transform:uppercase;padding:8px 12px;margin-top:12px;}
+.sb-item{display:flex;align-items:center;gap:11px;padding:11px 14px;border-radius:12px;cursor:pointer;transition:all .2s;color:rgba(247,246,243,.48);font-size:.88rem;font-weight:500;border:none;background:none;width:100%;text-align:left;}
+.sb-item:hover{background:rgba(255,255,255,.06);color:var(--bone)}
+.sb-item.on{background:rgba(184,255,53,.12);color:var(--lime)}
+.sb-item .si{font-size:1rem;width:18px;text-align:center;flex-shrink:0}
+.sb-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;border-radius:9px;padding:0 5px;background:rgba(184,255,53,.2);color:var(--lime);font-size:.62rem;font-weight:800;margin-left:auto;}
+.sb-user{margin-top:auto;padding:14px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);display:flex;align-items:center;gap:11px;}
+.sb-avatar{width:34px;height:34px;border-radius:10px;flex-shrink:0;background:var(--grad-violet);display:flex;align-items:center;justify-content:center;font-weight:800;color:white;font-size:.88rem;}
+.sb-uname{font-size:.88rem;font-weight:700;color:var(--bone)}
+.sb-urole{font-size:.68rem;color:rgba(247,246,243,.28);word-break:break-all}
+.dash-main-area{display:flex;flex-direction:column;overflow:hidden;min-height:100vh}
+.dash-topbar{display:flex;align-items:center;justify-content:space-between;padding:16px 36px;background:var(--snow);border-bottom:1px solid #ebebeb;box-shadow:0 1px 8px rgba(0,0,0,.04);position:sticky;top:0;z-index:50;}
+.dash-crumb{display:flex;align-items:center;gap:8px;font-size:.84rem;color:#aaa}
+.dash-crumb span:last-child{color:var(--ink);font-weight:700}
+.dash-crumb .sep{color:#ddd}
+.topbar-actions{display:flex;gap:10px}
+.tbtn{padding:9px 18px;border-radius:10px;font-family:'Bricolage Grotesque',sans-serif;font-size:.8rem;font-weight:700;cursor:pointer;border:none;transition:all .2s;}
+.tbtn-upload{background:var(--grad-violet);color:white;box-shadow:0 4px 14px rgba(155,109,255,.3)}
+.tbtn-upload:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.tbtn-exit{background:#ffe4e6;color:#be123c}
+.tbtn-exit:hover{background:#fecdd3}
+.tbtn-signout{background:rgba(155,109,255,.1);color:var(--violet);border:1.5px solid rgba(155,109,255,.3);}
+.tbtn-signout:hover{background:rgba(155,109,255,.2)}
+.tbtn-primary{background:var(--grad-violet);color:white;box-shadow:0 4px 14px rgba(155,109,255,.2)}
+.tbtn-primary:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.tbtn-lime{background:rgba(184,255,53,.15);color:#4a7a00;border:1.5px solid rgba(184,255,53,.4);}
+.tbtn-lime:hover{background:rgba(184,255,53,.25)}
+.tbtn-cyan{background:rgba(0,229,255,.12);color:#006b80;border:1.5px solid rgba(0,229,255,.35);}
+.tbtn-cyan:hover{background:rgba(0,229,255,.22)}
+.tbtn-undo{background:rgba(255,255,255,.7);color:#444;border:1.5px solid #e0e0e0;}
+.tbtn-undo:hover:not(:disabled){background:#f0f0f0;border-color:#bbb}
+.tbtn-undo:disabled{opacity:.35;cursor:not-allowed;}
+
+/* ── Back / Forward nav buttons ── */
+.nav-hist-btns{display:flex;gap:6px;align-items:center;}
+.nav-hist-btn{width:34px;height:34px;border-radius:50%;border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:rgba(247,246,243,.7);font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s;backdrop-filter:blur(8px);}
+.nav-hist-btn:hover:not(:disabled){background:rgba(255,255,255,.15);border-color:rgba(184,255,53,.5);color:var(--lime);}
+.nav-hist-btn:disabled{opacity:.28;cursor:not-allowed;}
+/* Light variant for teacher topbar */
+.nav-hist-btn.light{background:rgba(0,0,0,.04);border-color:#e0e0e0;color:#555;}
+.nav-hist-btn.light:hover:not(:disabled){background:rgba(155,109,255,.1);border-color:rgba(155,109,255,.4);color:var(--violet);}
+/* Student portal variant */
+.nav-hist-btn.portal{background:rgba(0,0,0,.06);border-color:rgba(0,0,0,.1);color:#555;}
+.nav-hist-btn.portal:hover:not(:disabled){background:rgba(184,255,53,.12);border-color:rgba(184,255,53,.4);color:#3a6600;}
+.dash-content{padding:32px 36px;overflow-y:auto;flex:1}
+.dsec{display:none}.dsec.on{display:block}
+.sec-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px;flex-wrap:wrap;gap:12px;}
+.sec-title{font-size:1.9rem;font-weight:800;color:var(--ink);letter-spacing:-.8px}
+.sec-sub{color:#999;font-size:.87rem;margin-top:3px}
+.sec-actions{display:flex;gap:10px;flex-wrap:wrap}
+
+/* ── Upload zone ── */
+.upload-zone{border:2.5px dashed rgba(155,109,255,.4);border-radius:24px;padding:64px 40px;text-align:center;background:rgba(155,109,255,.03);cursor:pointer;transition:all .28s;margin-bottom:28px;position:relative;}
+.upload-zone:hover,.upload-zone.drag{border-color:var(--violet);background:rgba(155,109,255,.07);}
+.upload-zone input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.upload-icon-wrap{width:72px;height:72px;background:rgba(155,109,255,.1);border-radius:20px;display:flex;align-items:center;justify-content:center;font-size:2rem;margin:0 auto 20px;transition:transform .3s;}
+.upload-zone:hover .upload-icon-wrap{transform:scale(1.08) translateY(-3px)}
+.upload-zone h3{font-size:1.4rem;font-weight:800;color:var(--ink);margin-bottom:8px;letter-spacing:-.5px}
+.upload-zone p{color:#aaa;font-size:.88rem}
+.upload-zone .hint{display:inline-flex;align-items:center;gap:6px;margin-top:14px;font-size:.75rem;color:#bbb;font-weight:600;background:#f5f5f5;padding:6px 14px;border-radius:100px;}
+.format-guide{background:var(--snow);border-radius:20px;padding:28px 32px;border:1px solid #ebebeb;max-width:580px;}
+.format-guide h4{font-size:.95rem;font-weight:700;color:var(--ink);margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.format-guide pre{background:#f8f7fb;border-radius:12px;padding:16px 18px;font-size:.8rem;color:#444;overflow-x:auto;border:1px solid #eee;line-height:1.65;}
+.format-guide .note{font-size:.78rem;color:#bbb;margin-top:12px;font-weight:500}
+
+/* ── KPIs / Charts ── */
+.kpi-row{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:24px}
+.kpi{background:var(--snow);border-radius:18px;padding:22px;box-shadow:0 2px 12px rgba(0,0,0,.04);border:1px solid rgba(0,0,0,.04);position:relative;overflow:hidden;transition:transform .25s,box-shadow .25s;}
+.kpi:hover{transform:translateY(-4px);box-shadow:0 10px 28px rgba(0,0,0,.08)}
+.kpi::before{content:'';position:absolute;top:0;left:0;right:0;height:3.5px;border-radius:18px 18px 0 0}
+.kpi-total::before{background:linear-gradient(90deg,var(--violet),var(--cyan))}
+.kpi-good::before{background:var(--grad-good)}
+.kpi-avg::before{background:var(--grad-avg)}
+.kpi-poor::before{background:var(--grad-poor)}
+.kpi-icon-box{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:1.2rem;margin-bottom:14px;}
+.kpi-total .kpi-icon-box{background:rgba(155,109,255,.1)}
+.kpi-good .kpi-icon-box{background:rgba(0,214,143,.1)}
+.kpi-avg .kpi-icon-box{background:rgba(255,184,0,.1)}
+.kpi-poor .kpi-icon-box{background:rgba(255,77,109,.1)}
+.kpi-val{font-size:2.5rem;font-weight:800;color:var(--ink);line-height:1;font-family:'Bricolage Grotesque',sans-serif}
+.kpi-lbl{font-size:.74rem;color:#aaa;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-top:5px}
+.kpi-meta{font-size:.74rem;font-weight:600;margin-top:9px}
+.kpi-total .kpi-meta{color:var(--violet)}
+.kpi-good .kpi-meta{color:var(--good)}
+.kpi-avg .kpi-meta{color:var(--avg)}
+.kpi-poor .kpi-meta{color:var(--poor)}
+.charts-row{display:grid;grid-template-columns:1fr 1.7fr;gap:18px;margin-bottom:22px}
+.chart-box{background:var(--snow);border-radius:18px;padding:26px;box-shadow:0 2px 12px rgba(0,0,0,.04);border:1px solid rgba(0,0,0,.04);}
+.chart-box h4{font-size:.95rem;font-weight:700;color:var(--ink);margin-bottom:3px}
+.chart-box .chart-meta{font-size:.76rem;color:#bbb;margin-bottom:18px}
+.chart-canvas-wrap{position:relative;height:220px;display:flex;align-items:center;justify-content:center}
+.chart-canvas-wrap canvas{max-width:100%!important}
+.legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}
+.leg{display:flex;align-items:center;gap:6px;font-size:.76rem;font-weight:600;color:#666}
+.leg-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+
+/* ── Table ── */
+.tbl-card{background:var(--snow);border-radius:18px;box-shadow:0 2px 12px rgba(0,0,0,.04);border:1px solid rgba(0,0,0,.04);overflow:hidden;}
+.tbl-head{padding:18px 22px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #f5f5f5;flex-wrap:wrap;gap:12px;}
+.tbl-head h4{font-size:.95rem;font-weight:700;color:var(--ink)}
+.tbl-controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.tbl-search-inp{padding:8px 14px;border-radius:10px;border:1.5px solid #eee;font-size:.82rem;font-family:'Instrument Sans',sans-serif;background:#fafafa;outline:none;transition:border-color .2s;}
+.tbl-search-inp:focus{border-color:var(--cyan)}
+.tbl-select{padding:8px 13px;border-radius:10px;border:1.5px solid #eee;font-size:.82rem;font-family:'Instrument Sans',sans-serif;background:#fafafa;cursor:pointer;outline:none;}
+table{width:100%;border-collapse:collapse}
+thead tr{background:#fafafa}
+th{padding:11px 16px;text-align:left;font-size:.68rem;font-weight:700;color:#bbb;text-transform:uppercase;letter-spacing:.8px;border-bottom:1px solid #f0f0f0;white-space:nowrap;}
+td{padding:13px 16px;font-size:.85rem;color:#555;border-bottom:1px solid #f8f8f8;vertical-align:middle}
+tbody tr{transition:background .15s}
+tbody tr:hover{background:#f9f9fd}
+tbody tr:last-child td{border-bottom:none}
+.td-name-cell{font-weight:700;color:var(--ink);display:flex;align-items:center;gap:9px}
+.td-av{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:.76rem;font-weight:800;color:white;flex-shrink:0;}
+.gbadge{display:inline-flex;align-items:center;gap:4px;padding:3px 11px;border-radius:100px;font-size:.72rem;font-weight:700;white-space:nowrap;}
+.gbadge-good{background:#dcfce7;color:#15803d}
+.gbadge-avg{background:#fef3c7;color:#b45309}
+.gbadge-poor{background:#ffe4e6;color:#be123c}
+.score-val{font-weight:800;font-size:.98rem;font-family:'Bricolage Grotesque',sans-serif}
+.sv-good{color:var(--good)} .sv-avg{color:var(--avg)} .sv-poor{color:var(--poor)}
+.mini-bar-track{width:72px;height:5px;background:#f0f0f0;border-radius:100px;overflow:hidden}
+.mini-bar-fill{height:100%;border-radius:100px}
+.row-action-btn{padding:5px 13px;border-radius:8px;border:1.5px solid;font-size:.72rem;font-weight:700;cursor:pointer;background:none;font-family:'Instrument Sans',sans-serif;transition:all .18s;white-space:nowrap;}
+.rab-good{border-color:var(--good);color:var(--good)}
+.rab-good:hover{background:#dcfce7}
+.rab-avg{border-color:var(--avg);color:var(--avg)}
+.rab-avg:hover{background:#fef3c7}
+.rab-poor{border-color:var(--poor);color:var(--poor)}
+.rab-poor:hover{background:#ffe4e6}
+.tbl-footer{padding:14px 22px;border-top:1px solid #f5f5f5;display:flex;align-items:center;justify-content:space-between;font-size:.78rem;color:#bbb;}
+.pg-btns{display:flex;gap:5px}
+.pg-btn{padding:5px 11px;border-radius:7px;border:1.5px solid #eee;background:none;cursor:pointer;font-size:.74rem;font-weight:700;color:#aaa;transition:all .18s;}
+.pg-btn:hover,.pg-btn.cur{border-color:var(--violet);color:var(--violet);background:rgba(155,109,255,.06)}
+.pg-btn:disabled{opacity:.35;cursor:default}
+.empty-state{text-align:center;padding:80px 24px}
+.empty-state .es-emoji{font-size:3.5rem;display:block;margin-bottom:16px;opacity:.45}
+.empty-state h3{font-size:1.3rem;font-weight:800;color:var(--ink);margin-bottom:8px}
+.empty-state p{color:#bbb;font-size:.87rem}
+
+/* ══════ MY FILES SECTION ══════ */
+.files-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;margin-bottom:24px;}
+.folder-card{background:var(--snow);border-radius:16px;padding:20px;border:1px solid #eee;cursor:pointer;transition:all .25s;position:relative;}
+.folder-card:hover{border-color:rgba(184,255,53,.4);box-shadow:0 6px 24px rgba(184,255,53,.12);transform:translateY(-2px);}
+.folder-icon{font-size:2rem;margin-bottom:10px}
+.folder-name{font-size:.9rem;font-weight:700;color:var(--ink);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.folder-meta{font-size:.72rem;color:#bbb;font-weight:500}
+.file-list{background:var(--snow);border-radius:18px;overflow:hidden;border:1px solid #eee;box-shadow:0 2px 12px rgba(0,0,0,.04);}
+.file-item{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid #f5f5f5;transition:background .15s;}
+.file-item:last-child{border-bottom:none}
+.file-item:hover{background:#f9f9fd}
+.file-type-icon{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex-shrink:0;background:rgba(155,109,255,.1);}
+.file-info{flex:1;min-width:0}
+.file-name{font-size:.88rem;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.file-meta{font-size:.72rem;color:#bbb;margin-top:2px}
+.file-badge{padding:3px 10px;border-radius:100px;font-size:.68rem;font-weight:700;background:rgba(155,109,255,.1);color:var(--violet);}
+.item-del-btn{width:28px;height:28px;border-radius:8px;border:none;background:#fff0f0;color:#e05;cursor:pointer;font-size:.8rem;display:flex;align-items:center;justify-content:center;transition:all .18s;flex-shrink:0;opacity:0;}
+.file-item:hover .item-del-btn,.folder-card:hover .item-del-btn{opacity:1}
+.folder-card .item-del-btn{position:absolute;top:10px;right:10px;}
+.item-del-btn:hover{background:#ffe4e6;transform:scale(1.1)}
+
+/* ══════ MY NOTES SECTION ══════ */
+.notes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;}
+.note-card{background:var(--snow);border-radius:20px;padding:24px;border:1px solid #eee;transition:all .25s;position:relative;cursor:default;}
+.note-card:hover{border-color:rgba(0,229,255,.35);box-shadow:0 8px 28px rgba(0,229,255,.1);transform:translateY(-3px);}
+.note-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;border-radius:20px 20px 0 0;background:linear-gradient(90deg,var(--cyan),var(--violet));}
+.note-title{font-size:1rem;font-weight:800;color:var(--ink);margin-bottom:10px;letter-spacing:-.3px}
+.note-content{font-size:.84rem;color:#666;line-height:1.65;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;}
+.note-footer{display:flex;align-items:center;justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid #f5f5f5;}
+.note-date{font-size:.7rem;color:#bbb;font-weight:600}
+.note-del-btn{width:28px;height:28px;border-radius:8px;border:none;background:#fff0f0;color:#e05;cursor:pointer;font-size:.8rem;display:flex;align-items:center;justify-content:center;transition:all .18s;opacity:0;}
+.note-card:hover .note-del-btn{opacity:1}
+.note-del-btn:hover{background:#ffe4e6;transform:scale(1.1)}
+.note-empty-content{color:#bbb;font-style:italic;font-size:.84rem}
+
+/* ══════ TEAM MEMBERS SECTION ══════ */
+.members-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;}
+.member-card{background:var(--snow);border-radius:20px;padding:24px 22px;border:1px solid #eee;transition:all .25s;position:relative;}
+.member-card:hover{border-color:rgba(184,255,53,.35);box-shadow:0 8px 28px rgba(184,255,53,.08);transform:translateY(-3px);}
+.member-av{width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:1.3rem;font-weight:800;color:white;margin-bottom:14px;}
+.member-name{font-size:1rem;font-weight:800;color:var(--ink);margin-bottom:5px}
+.member-role{display:inline-block;padding:3px 12px;border-radius:100px;font-size:.72rem;font-weight:700;background:rgba(184,255,53,.12);color:#4a7a00;border:1px solid rgba(184,255,53,.25);}
+.member-date{font-size:.7rem;color:#bbb;margin-top:10px;font-weight:500}
+.member-del-btn{position:absolute;top:12px;right:12px;width:28px;height:28px;border-radius:8px;border:none;background:#fff0f0;color:#e05;cursor:pointer;font-size:.8rem;display:flex;align-items:center;justify-content:center;transition:all .18s;opacity:0;}
+.member-card:hover .member-del-btn{opacity:1}
+.member-del-btn:hover{background:#ffe4e6;transform:scale(1.1)}
+
+/* ── Loading skeleton ── */
+.skel-row{display:flex;flex-direction:column;gap:12px}
+.skel{background:linear-gradient(90deg,#f0f0f0 25%,#e8e8e8 50%,#f0f0f0 75%);background-size:200% 100%;animation:shimmer 1.5s infinite;border-radius:10px;}
+@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* ══════ GENERIC APP MODAL ══════ */
+.app-modal-back{display:none;position:fixed;inset:0;z-index:8000;background:rgba(9,9,15,0.65);backdrop-filter:blur(12px);align-items:center;justify-content:center;padding:16px;}
+.app-modal-back.open{display:flex}
+.app-modal-card{background:var(--snow);border-radius:24px;padding:36px 36px 32px;width:min(460px,100%);position:relative;box-shadow:0 40px 100px rgba(0,0,0,.4);animation:mIn .38s cubic-bezier(.34,1.4,.64,1);}
+.app-modal-card::before{content:'';position:absolute;top:0;left:10%;right:10%;height:2px;background:linear-gradient(90deg,transparent,var(--violet),var(--cyan),transparent);border-radius:100px;}
+.app-modal-title{font-size:1.3rem;font-weight:800;color:var(--ink);letter-spacing:-.5px;margin-bottom:4px}
+.app-modal-sub{font-size:.82rem;color:#aaa;margin-bottom:24px}
+.app-modal-x{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1.5px solid #e8e8e8;background:transparent;cursor:pointer;color:#aaa;font-size:.85rem;display:flex;align-items:center;justify-content:center;transition:all .2s;}
+.app-modal-x:hover{background:#f5f5f5;color:var(--ink);transform:rotate(90deg)}
+.app-modal-footer{display:flex;gap:10px;margin-top:20px}
+.modal-cancel-btn{flex:1;padding:13px;border-radius:12px;border:1.5px solid #e8e8e8;background:transparent;font-family:'Bricolage Grotesque',sans-serif;font-size:.88rem;font-weight:700;color:#aaa;cursor:pointer;transition:all .2s;}
+.modal-cancel-btn:hover{background:#f5f5f5;color:var(--ink)}
+.modal-create-btn{flex:2;padding:13px;border-radius:12px;border:none;background:var(--grad-violet);color:white;font-family:'Bricolage Grotesque',sans-serif;font-size:.88rem;font-weight:700;cursor:pointer;transition:all .22s;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 6px 20px rgba(155,109,255,.3);}
+.modal-create-btn:not(:disabled):hover{filter:brightness(1.1);transform:translateY(-1px)}
+.modal-create-btn:disabled{opacity:.6;cursor:not-allowed}
+.modal-err{display:none;background:#fff1f2;border:1.5px solid #fecdd3;color:#be123c;border-radius:10px;padding:9px 13px;font-size:.8rem;font-weight:600;margin-top:10px;}
+.modal-err.show{display:flex;align-items:center;gap:7px}
+
+/* ══════ STUDENT DASHBOARD ══════ */
+#student-dash{background:linear-gradient(160deg,#f0f2ff 0%,#f7f6fb 60%,#fff 100%);display:none}
+#student-dash.active{display:block;min-height:100vh}
+.std-wrap{max-width:880px;margin:0 auto;padding:44px 24px}
+.std-topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:36px}
+.std-logo{font-family:'Bricolage Grotesque',sans-serif;font-size:1.2rem;font-weight:800;background:var(--grad-cyan);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.btn-portal-back{display:flex;align-items:center;gap:7px;padding:10px 20px;border-radius:100px;border:1.5px solid #d8d6e8;background:white;font-size:.82rem;font-weight:700;cursor:pointer;color:#6b5fa0;font-family:'Instrument Sans',sans-serif;transition:all .22s;}
+.btn-portal-back:hover{border-color:var(--violet);color:var(--violet);transform:translateY(-2px)}
+.std-hero{background:white;border-radius:28px;padding:36px;box-shadow:0 8px 48px rgba(0,0,0,.08);margin-bottom:22px;position:relative;overflow:hidden;}
+.std-hero::before{content:'';position:absolute;top:0;left:0;right:0;height:5px;}
+.sh-good::before{background:linear-gradient(90deg,var(--good),var(--cyan))}
+.sh-average::before{background:linear-gradient(90deg,var(--avg),var(--rose))}
+.sh-poor::before{background:linear-gradient(90deg,var(--poor),#ff8800)}
+.std-profile{display:flex;align-items:center;gap:18px;margin-bottom:28px}
+.std-big-av{width:68px;height:68px;border-radius:18px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:1.7rem;font-weight:800;color:white;box-shadow:0 6px 20px rgba(0,0,0,.2);}
+.std-info h2{font-size:1.75rem;font-weight:800;color:var(--ink);letter-spacing:-.8px}
+.std-info p{font-size:.86rem;color:#aaa;margin-top:2px}
+.gbb{display:inline-flex;align-items:center;gap:8px;padding:10px 22px;border-radius:100px;font-size:.9rem;font-weight:800;font-family:'Bricolage Grotesque',sans-serif;margin-bottom:14px;}
+.gbb-good{background:linear-gradient(135deg,#dcfce7,#bbf7d0);color:#15803d;border:2px solid #86efac}
+.gbb-average{background:linear-gradient(135deg,#fef3c7,#fde68a);color:#b45309;border:2px solid #fcd34d}
+.gbb-poor{background:linear-gradient(135deg,#ffe4e6,#fecdd3);color:#be123c;border:2px solid #fca5a5}
+.std-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:28px}
+.std-stat{background:#fafafa;border-radius:14px;padding:18px;text-align:center;border:1px solid #eee}
+.std-stat-val{font-size:1.85rem;font-weight:800;font-family:'Bricolage Grotesque',sans-serif;line-height:1}
+.std-stat-label{font-size:.7rem;color:#aaa;font-weight:700;margin-top:4px;text-transform:uppercase;letter-spacing:.5px}
+.ring-row{display:flex;align-items:center;gap:28px}
+.ring-container{position:relative;width:130px;height:130px;flex-shrink:0}
+.ring-container svg{transform:rotate(-90deg)}
+.ring-center-label{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+.ring-pct{font-size:1.75rem;font-weight:800;font-family:'Bricolage Grotesque',sans-serif;color:var(--ink);line-height:1}
+.ring-sub{font-size:.65rem;color:#aaa;font-weight:700;margin-top:2px}
+.ring-text h3{font-size:1.1rem;font-weight:800;color:var(--ink);margin-bottom:8px}
+.ring-text p{color:#777;font-size:.85rem;line-height:1.65;max-width:380px}
+.std-section-card{background:white;border-radius:22px;padding:28px;box-shadow:0 4px 24px rgba(0,0,0,.05);margin-bottom:18px;border:1px solid #eef0f8;}
+.std-section-card h3{font-size:1rem;font-weight:800;color:var(--ink);margin-bottom:18px}
+.subj-row{display:flex;align-items:center;gap:14px;margin-bottom:13px}
+.subj-row:last-child{margin-bottom:0}
+.subj-name{width:130px;font-size:.84rem;font-weight:600;color:#666;flex-shrink:0}
+.subj-bar{flex:1;height:9px;background:#f0f0f0;border-radius:100px;overflow:hidden}
+.subj-fill{height:100%;border-radius:100px;transition:width 1.3s cubic-bezier(.34,1.4,.64,1)}
+.subj-val{width:46px;text-align:right;font-size:.82rem;font-weight:800;font-family:'Bricolage Grotesque',sans-serif}
+.feedback-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}
+.fb-card{background:white;border-radius:22px;padding:26px;box-shadow:0 4px 24px rgba(0,0,0,.05);border:1px solid #eef0f8}
+.fb-card h4{font-size:.88rem;font-weight:800;color:var(--ink);margin-bottom:12px;display:flex;align-items:center;gap:6px}
+.fb-card p{color:#666;font-size:.85rem;line-height:1.7}
+.comment-wrap{background:#f7f5ff;border-radius:12px;padding:14px;border-left:3px solid var(--violet)}
+.comment-wrap p{font-style:italic;color:#555;font-size:.85rem;line-height:1.65}
+.comment-author{font-size:.72rem;color:#aaa;margin-top:7px;font-weight:700}
+
+/* ── Toast ── */
+.toast{position:fixed;bottom:22px;right:22px;z-index:99999;background:var(--ink2);color:var(--bone);padding:13px 20px;border-radius:12px;font-size:.85rem;font-weight:600;box-shadow:0 16px 48px rgba(0,0,0,.4);transform:translateY(80px);opacity:0;transition:all .38s cubic-bezier(.34,1.4,.64,1);display:flex;align-items:center;gap:9px;max-width:340px;}
+.toast.show{transform:translateY(0);opacity:1}
+.toast.t-success{border-left:3px solid var(--lime)}
+.toast.t-error{border-left:3px solid var(--rose)}
+.toast.t-info{border-left:3px solid var(--cyan)}
+
+/* ── Divider ── */
+.section-divider{height:1px;background:linear-gradient(90deg,transparent,#e8e5f0,transparent);margin:24px 0;}
+
+/* Responsive */
+@media(max-width:900px){
+  .nav{padding:16px 20px}
+  .hero{grid-template-columns:1fr;padding:60px 20px;min-height:auto}
+  .hero-visual{display:none}
+  .features-grid{grid-template-columns:1fr}
+  .stats-band{grid-template-columns:repeat(2,1fr);padding:60px 20px}
+  .feature-strip,.how-section,.cta-section{padding:72px 20px}
+  footer{padding:32px 20px}
+  .dash-wrap{grid-template-columns:1fr}
+  .sidebar{display:none}
+  .dash-content{padding:20px}
+  .kpi-row{grid-template-columns:repeat(2,1fr)}
+  .charts-row{grid-template-columns:1fr}
+  .feedback-grid{grid-template-columns:1fr}
+  .std-stats{grid-template-columns:1fr 1fr}
+  .ring-row{flex-direction:column;text-align:center}
+}
+</style>
+</head>
+<body>
+
+<!-- ══════════════ LANDING ══════════════ -->
+<div id="landing" class="page active">
+  <div class="glow-blob gb1"></div>
+  <div class="glow-blob gb2"></div>
+  <div class="glow-blob gb3"></div>
+  <nav class="nav">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <div class="nav-hist-btns">
+        <button class="nav-hist-btn" id="navBack-landing" onclick="navBack()" title="Go back" disabled>&#8592;</button>
+        <button class="nav-hist-btn" id="navFwd-landing" onclick="navForward()" title="Go forward" disabled>&#8594;</button>
+      </div>
+      <div class="nav-logo">EduPulse</div>
+    </div>
+    <div class="nav-center">
+      <a onclick="scrollTo2('feat-section')">Features</a>
+      <a onclick="scrollTo2('stats-section')">Stats</a>
+      <a onclick="scrollTo2('how-section')">How It Works</a>
+    </div>
+    <div class="nav-right">
+      <button class="btn-ghost" onclick="openModal('login')">Log in</button>
+      <button class="btn-lime" onclick="openModal('signup')">Get Started →</button>
+    </div>
+  </nav>
+  <section class="hero">
+    <div class="hero-left">
+      <div class="hero-badge"><span class="hero-badge-dot"></span>AI-Powered Performance Analytics</div>
+      <h1 class="hero-h1">
+        <span class="t1">Track Every</span>
+        <span class="t2">Student's</span>
+        <span class="t3">Journey.</span>
+      </h1>
+      <p class="hero-sub">Upload your class data, instantly see who's thriving and who needs support — with beautiful color-coded dashboards built for educators.</p>
+      <div class="hero-ctas">
+        <button class="btn-hero-primary" onclick="openModal('signup')">Start for Free →</button>
+        <button class="btn-hero-outline" onclick="openModal('login')">Sign In</button>
+      </div>
+      <div class="trust-row">
+        <div class="trust-item"><div class="trust-check">✓</div>No credit card needed</div>
+        <div class="trust-item"><div class="trust-check">✓</div>Upload CSV instantly</div>
+        <div class="trust-item"><div class="trust-check">✓</div>Student portals included</div>
+      </div>
+    </div>
+    <div class="hero-visual">
+      <div class="hv-card hvc-main">
+        <div class="hv-card-title">Class Performance Overview</div>
+        <div class="hv-bar-row"><div class="hv-bar-label"><span>Top Performer</span><span style="color:#00d68f;font-weight:800">94%</span></div><div class="hv-bar-track"><div class="hv-bar-fill" style="width:94%;background:linear-gradient(90deg,#00d68f,#00a86b)"></div></div></div>
+        <div class="hv-bar-row"><div class="hv-bar-label"><span>Average Student</span><span style="color:#ffb800;font-weight:800">63%</span></div><div class="hv-bar-track"><div class="hv-bar-fill" style="width:63%;background:linear-gradient(90deg,#ffb800,#ff7a00)"></div></div></div>
+        <div class="hv-bar-row"><div class="hv-bar-label"><span>Needs Support</span><span style="color:#ff4d6d;font-weight:800">31%</span></div><div class="hv-bar-track"><div class="hv-bar-fill" style="width:31%;background:linear-gradient(90deg,#ff4d6d,#c9184a)"></div></div></div>
+        <div class="hv-pills"><span class="hv-pill g">✓ 14 Good</span><span class="hv-pill a">⚡ 9 Average</span><span class="hv-pill p">⚠ 4 Poor</span></div>
+      </div>
+      <div class="hv-card hvc-score">
+        <div style="color:#aaa;font-size:.68rem;font-weight:700;margin-bottom:5px;text-transform:uppercase;letter-spacing:1px">Class Avg</div>
+        <div class="hvc-big" style="color:#00d68f">72%</div>
+        <div class="hvc-label">↑ +8% this term</div>
+        <div style="margin-top:14px"><span style="padding:3px 10px;border-radius:100px;background:#dcfce7;color:#15803d;font-size:.68rem;font-weight:700">📈 Improving</span></div>
+      </div>
+      <div class="hv-card hvc-pie">
+        <div class="hv-card-title">Grade Split</div>
+        <div class="hvc-mini-pie">
+          <svg width="60" height="60" viewBox="0 0 60 60">
+            <circle cx="30" cy="30" r="24" fill="none" stroke="#f0f0f0" stroke-width="8"/>
+            <circle cx="30" cy="30" r="24" fill="none" stroke="#00d68f" stroke-width="8" stroke-dasharray="90.5 60.3" stroke-linecap="round" transform="rotate(-90 30 30)"/>
+            <circle cx="30" cy="30" r="24" fill="none" stroke="#ffb800" stroke-width="8" stroke-dasharray="54 96.8" stroke-dashoffset="-90.5" stroke-linecap="round" transform="rotate(-90 30 30)"/>
+            <circle cx="30" cy="30" r="24" fill="none" stroke="#ff4d6d" stroke-width="8" stroke-dasharray="36 114.8" stroke-dashoffset="-144.5" stroke-linecap="round" transform="rotate(-90 30 30)"/>
+          </svg>
+          <div class="hvc-legend">
+            <div class="hvc-leg-item"><div class="hvc-leg-dot" style="background:#00d68f"></div>Good 52%</div>
+            <div class="hvc-leg-item"><div class="hvc-leg-dot" style="background:#ffb800"></div>Avg 33%</div>
+            <div class="hvc-leg-item"><div class="hvc-leg-dot" style="background:#ff4d6d"></div>Poor 15%</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="feature-strip" id="feat-section">
+    <div class="section-eyebrow">Platform Features</div>
+    <h2 class="section-h2">Everything a teacher<br><em>needs to succeed.</em></h2>
+    <div class="features-grid">
+      <div class="feat-card feat-lime"><div class="feat-icon-wrap">📁</div><h3>Smart CSV Upload</h3><p>Drag-and-drop any student dataset. Instantly transforms raw data into color-coded analytics.</p><span class="feat-tag">Instant Parse</span></div>
+      <div class="feat-card feat-cyan"><div class="feat-icon-wrap">🎯</div><h3>Auto Grade Classification</h3><p>Green, Amber, Red. Automatic scoring tiers let you see exactly who needs attention.</p><span class="feat-tag">Smart Logic</span></div>
+      <div class="feat-card feat-violet"><div class="feat-icon-wrap">📊</div><h3>Live Charts & Analytics</h3><p>Interactive pie charts, bar graphs, and histograms update in real-time as you explore.</p><span class="feat-tag">Interactive</span></div>
+      <div class="feat-card feat-rose"><div class="feat-icon-wrap">🗂️</div><h3>My Files</h3><p>Organize files and folders per class. Metadata stored securely in Firestore per user.</p><span class="feat-tag">Persistent</span></div>
+      <div class="feat-card feat-amber"><div class="feat-icon-wrap">📝</div><h3>My Notes</h3><p>Capture lesson plans, observations, and ideas. Notes persist across sessions instantly.</p><span class="feat-tag">Cloud Synced</span></div>
+      <div class="feat-card feat-emerald"><div class="feat-icon-wrap">👥</div><h3>Team Members</h3><p>Add co-teachers, TAs, and staff. Manage your full team from one clean interface.</p><span class="feat-tag">Collaborate</span></div>
+    </div>
+  </section>
+  <section class="stats-band" id="stats-section">
+    <div class="stat-cell"><div class="stat-number sn-lime">12K+</div><div class="stat-desc">Students tracked globally</div></div>
+    <div class="stat-cell"><div class="stat-number sn-cyan">850+</div><div class="stat-desc">Active educators</div></div>
+    <div class="stat-cell"><div class="stat-number sn-rose">98%</div><div class="stat-desc">Satisfaction rate</div></div>
+    <div class="stat-cell"><div class="stat-number sn-violet">3s</div><div class="stat-desc">Average upload time</div></div>
+  </section>
+  <section class="how-section" id="how-section">
+    <div class="section-eyebrow">Simple Process</div>
+    <h2 class="section-h2">Up and running in<br><em>three steps.</em></h2>
+    <div class="steps-row">
+      <div class="steps-connector"></div>
+      <div class="step-block"><div class="step-orb so1">01</div><h3>Upload Your Data</h3><p>Drop a CSV file with student names, emails and scores. Our parser handles everything in under 3 seconds.</p></div>
+      <div class="step-block"><div class="step-orb so2">02</div><h3>Review Analytics</h3><p>Instantly see grade distribution charts, individual breakdowns, and color-coded performance tiers.</p></div>
+      <div class="step-block"><div class="step-orb so3">03</div><h3>Share Results</h3><p>Open any student's personalized dashboard or send result emails to the whole class.</p></div>
+    </div>
+  </section>
+  <section class="cta-section">
+    <div class="cta-box">
+      <h2>Ready to <em>transform</em><br>your classroom?</h2>
+      <p>Join thousands of educators who use EduPulse to deliver measurable, data-driven outcomes for every student.</p>
+      <div class="cta-btns">
+        <button class="btn-hero-primary" onclick="openModal('signup')">Start for Free →</button>
+        <button class="btn-hero-outline" onclick="openModal('login')">Sign In</button>
+      </div>
+    </div>
+  </section>
+  <footer>
+    <div class="footer-logo">EduPulse</div>
+    <p>© 2025 EduPulse — Built for educators, by educators.</p>
+    <div class="footer-links"><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Contact</a></div>
+  </footer>
+</div>
+
+<!-- ══════════════ AUTH MODAL ══════════════ -->
+<div class="modal-back" id="authModal">
+  <div class="modal-card">
+    <button class="modal-x" onclick="closeModal()">✕</button>
+    <div class="modal-heading"><h3>Welcome to EduPulse</h3><p>Sign in or create your account</p></div>
+    <div class="mtabs">
+      <button class="mtab active" id="tabLogin" onclick="switchAuthTab('login',this)">Log In</button>
+      <button class="mtab" id="tabSignup" onclick="switchAuthTab('signup',this)">Sign Up</button>
+    </div>
+    <div style="margin-bottom:20px">
+      <div style="font-size:.72rem;font-weight:700;color:#aaa;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">I am a…</div>
+      <div class="role-row">
+        <div class="rpill on-teacher" id="rpill-t" onclick="pickRole('teacher')"><span class="ri">👩‍🏫</span><span class="rl">Teacher</span></div>
+        <div class="rpill" id="rpill-s" onclick="pickRole('student')"><span class="ri">🎓</span><span class="rl">Student</span></div>
+      </div>
+    </div>
+    <div class="fg" id="nameFieldWrap" style="display:none"><label>Full Name</label><input type="text" placeholder="Your full name" id="authName"></div>
+    <div class="fg"><label>Email Address</label><input type="email" placeholder="you@school.edu" id="authEmail"></div>
+    <div class="fg"><label>Password</label><input type="password" placeholder="••••••••" id="authPass"></div>
+    <div class="auth-error" id="authError"><span>⚠️</span><span id="authErrorMsg"></span></div>
+    <button class="submit-btn sb-teacher" id="authSubmitBtn" onclick="doAuth()">Enter Teacher Dashboard →</button>
+  </div>
+</div>
+
+<!-- ══════════════ TEACHER DASHBOARD ══════════════ -->
+<div id="teacher-dash" class="page">
+  <div class="dash-wrap">
+    <aside class="sidebar">
+      <div class="sb-logo">EduPulse</div>
+      <div class="sb-group-label">Main</div>
+      <button class="sb-item on" onclick="switchSection('overview',this)"><span class="si">📊</span> Overview</button>
+      <button class="sb-item" onclick="switchSection('students',this)"><span class="si">👥</span> Students</button>
+      <button class="sb-item" onclick="switchSection('upload',this)"><span class="si">📁</span> Upload Data</button>
+      <button class="sb-item" onclick="switchSection('analytics',this)"><span class="si">📈</span> Analytics</button>
+      <div class="sb-group-label">Workspace</div>
+      <button class="sb-item" id="sb-files" onclick="switchSection('files',this)"><span class="si">🗂️</span> My Files <span class="sb-badge" id="filesCount">0</span></button>
+      <button class="sb-item" id="sb-notes" onclick="switchSection('notes',this)"><span class="si">📝</span> My Notes <span class="sb-badge" id="notesCount">0</span></button>
+      <button class="sb-item" id="sb-team" onclick="switchSection('team',this)"><span class="si">🤝</span> Team Members <span class="sb-badge" id="teamCount">0</span></button>
+      <div style="flex:1"></div>
+      <div class="sb-user">
+        <div class="sb-avatar" id="sidebarAvatar">T</div>
+        <div>
+          <div class="sb-uname" id="sidebarName">Teacher</div>
+          <div class="sb-urole" id="sidebarEmail">Instructor</div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="dash-main-area">
+      <div class="dash-topbar">
+        <div class="dash-crumb" style="display:flex;align-items:center;gap:10px;">
+          <div class="nav-hist-btns">
+            <button class="nav-hist-btn light" id="navBack-teacher" onclick="navBack()" title="Go back" disabled>&#8592;</button>
+            <button class="nav-hist-btn light" id="navFwd-teacher" onclick="navForward()" title="Go forward" disabled>&#8594;</button>
+          </div>
+          <span>EduPulse</span><span class="sep">›</span>
+          <span id="breadcrumb">Overview</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="tbtn tbtn-undo" id="undoBtn" onclick="doUndo()" title="Undo (Ctrl+Z)" disabled>↩ Undo</button>
+          <button class="tbtn tbtn-undo" id="redoBtn" onclick="doRedo()" title="Redo (Ctrl+Y)" disabled>↪ Redo</button>
+          <button class="tbtn tbtn-upload" onclick="switchSection('upload',null)">+ Upload Data</button>
+          <button class="tbtn tbtn-signout" onclick="doSignOut()">Sign Out →</button>
+        </div>
+      </div>
+
+      <div class="dash-content">
+
+        <!-- OVERVIEW -->
+        <div class="dsec on" id="sec-overview">
+          <div class="sec-header">
+            <div><div class="sec-title">Overview</div><div class="sec-sub" id="overviewSub">Upload a dataset to see your analytics</div></div>
+          </div>
+          <div id="ov-empty" class="empty-state">
+            <span class="es-emoji">📂</span><h3>No Data Yet</h3><p>Upload a student CSV file to unlock charts, KPIs and the full student table.</p>
+            <button class="btn-hero-primary" style="margin-top:22px;display:inline-block;font-size:.88rem;padding:12px 28px" onclick="switchSection('upload',null)">Upload Dataset →</button>
+          </div>
+          <div id="ov-data" style="display:none">
+            <div class="kpi-row">
+              <div class="kpi kpi-total"><div class="kpi-icon-box">👥</div><div class="kpi-val" id="kpi-total">0</div><div class="kpi-lbl">Total Students</div><div class="kpi-meta" id="kpi-avg-lbl">Avg: —</div></div>
+              <div class="kpi kpi-good"><div class="kpi-icon-box">✅</div><div class="kpi-val" id="kpi-good">0</div><div class="kpi-lbl">Good (&gt;75%)</div><div class="kpi-meta" id="kpi-good-pct">—</div></div>
+              <div class="kpi kpi-avg"><div class="kpi-icon-box">⚡</div><div class="kpi-val" id="kpi-avg">0</div><div class="kpi-lbl">Average (40–75%)</div><div class="kpi-meta" id="kpi-avg-pct">—</div></div>
+              <div class="kpi kpi-poor"><div class="kpi-icon-box">⚠️</div><div class="kpi-val" id="kpi-poor">0</div><div class="kpi-lbl">Poor (&lt;40%)</div><div class="kpi-meta" id="kpi-poor-pct">—</div></div>
+            </div>
+            <div class="charts-row">
+              <div class="chart-box"><h4>Grade Distribution</h4><div class="chart-meta">Click segment to filter</div><div class="chart-canvas-wrap"><canvas id="pieChart"></canvas></div>
+                <div class="legend"><div class="leg"><div class="leg-dot" style="background:#00d68f"></div>Good</div><div class="leg"><div class="leg-dot" style="background:#ffb800"></div>Average</div><div class="leg"><div class="leg-dot" style="background:#ff4d6d"></div>Poor</div></div>
+              </div>
+              <div class="chart-box"><h4>Score Distribution</h4><div class="chart-meta">Students per score range</div><div class="chart-canvas-wrap"><canvas id="barChart"></canvas></div></div>
+            </div>
+            <div class="tbl-card">
+              <div class="tbl-head"><h4>All Students</h4>
+                <div class="tbl-controls">
+                  <input class="tbl-search-inp" type="text" placeholder="🔍 Search student…" id="tableSearch" oninput="filterTable()">
+                  <select class="tbl-select" id="gradeFilter" onchange="filterTable()"><option value="">All Grades</option><option value="good">Good</option><option value="average">Average</option><option value="poor">Poor</option></select>
+                  <button class="tbtn tbtn-exit" style="font-size:.72rem;padding:6px 14px" onclick="clearData()">Clear Data</button>
+                </div>
+              </div>
+              <div style="overflow-x:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Score</th><th>Grade</th><th>Subject</th><th>Progress</th><th>Action</th></tr></thead><tbody id="mainTableBody"></tbody></table></div>
+              <div class="tbl-footer"><span id="tableInfo">–</span><div class="pg-btns" id="pageBtns"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STUDENTS -->
+        <div class="dsec" id="sec-students">
+          <div class="sec-header"><div><div class="sec-title">Student Roster</div><div class="sec-sub">All enrolled students and their performance</div></div></div>
+          <div id="stu-empty" class="empty-state"><span class="es-emoji">👥</span><h3>No Students Yet</h3><p>Upload a CSV to populate the student roster.</p><button class="btn-hero-primary" style="margin-top:20px;display:inline-block;font-size:.88rem;padding:12px 28px" onclick="switchSection('upload',null)">Upload CSV →</button></div>
+          <div id="stu-table" style="display:none">
+            <div class="tbl-card">
+              <div class="tbl-head"><h4>Student Directory</h4>
+                <div class="tbl-controls">
+                  <input class="tbl-search-inp" type="text" placeholder="🔍 Search…" id="stuSearch" oninput="filterStudents()">
+                  <select class="tbl-select" id="stuFilter" onchange="filterStudents()"><option value="">All Grades</option><option value="good">Good</option><option value="average">Average</option><option value="poor">Poor</option></select>
+                </div>
+              </div>
+              <div style="overflow-x:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Score</th><th>Grade</th><th>Subject</th><th>Comments</th><th>Dashboard</th></tr></thead><tbody id="stuTableBody"></tbody></table></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- UPLOAD -->
+        <div class="dsec" id="sec-upload">
+          <div class="sec-header"><div><div class="sec-title">Upload Dataset</div><div class="sec-sub">Upload any Excel or CSV file — no specific column format required</div></div></div>
+          <div class="upload-zone" id="uploadZone" ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave()">
+            <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv,.json" onchange="handleFileSelect(event)">
+            <div class="upload-icon-wrap">📊</div>
+            <h3>Drop your Excel or CSV file here</h3>
+            <p>or click anywhere in this box to browse your files</p>
+            <span class="hint">📎 .xlsx &nbsp;·&nbsp; .xls &nbsp;·&nbsp; .xlsm &nbsp;·&nbsp; .xlsb &nbsp;·&nbsp; .ods &nbsp;·&nbsp; .csv &nbsp;·&nbsp; .json</span>
+          </div>
+          <!-- Upload preview / column mapper -->
+          <div id="upload-preview" style="display:none;margin-top:24px">
+            <div class="tbl-card">
+              <div class="tbl-head">
+                <div>
+                  <h4 id="preview-title">Preview — map your columns</h4>
+                  <div style="font-size:.76rem;color:#aaa;margin-top:3px">Match your spreadsheet columns to EduPulse fields. Only <strong style="color:var(--violet)">Score</strong> is required.</div>
+                </div>
+                <div style="display:flex;gap:10px">
+                  <button class="tbtn tbtn-exit" style="font-size:.72rem;padding:6px 14px" onclick="cancelUpload()">&#10005; Cancel</button>
+                  <button class="tbtn tbtn-primary" id="confirmUploadBtn" onclick="confirmUpload()">Import &#8594;</button>
+                </div>
+              </div>
+              <div style="padding:20px 22px;border-bottom:1px solid #f5f5f5">
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:14px" id="colMapperGrid"></div>
+              </div>
+              <div style="overflow-x:auto;max-height:240px;overflow-y:auto">
+                <table id="previewTable"><thead id="previewHead"></thead><tbody id="previewBody"></tbody></table>
+              </div>
+              <div style="padding:10px 22px;font-size:.75rem;color:#bbb;border-top:1px solid #f5f5f5" id="previewInfo"></div>
+            </div>
+          </div>
+          <div style="margin-top:28px">
+            <div class="format-guide">
+              <h4>&#128203; What formats are supported?</h4>
+              <pre>Any Excel file (.xlsx, .xls, .xlsm, .xlsb, .ods) or CSV.
+No specific column names required.
+
+After uploading you will see a live preview and can map:
+  Score    &#8594; required (used for grading 0-100)
+  Name     &#8594; optional student name
+  Email    &#8594; optional contact email
+  Subject  &#8594; optional subject label
+  Comments &#8594; optional teacher notes</pre>
+              <p class="note">&#128161; EduPulse reads the first sheet automatically and detects all column headers.</p>
+            </div>
+          </div>
+        </div>
+        <!-- ANALYTICS -->
+        <div class="dsec" id="sec-analytics">
+          <div class="sec-header"><div><div class="sec-title">Analytics</div><div class="sec-sub">Deep dive into class performance metrics</div></div></div>
+          <div id="an-empty" class="empty-state"><span class="es-emoji">📈</span><h3>No Analytics Available</h3><p>Upload a dataset to generate detailed performance analytics.</p></div>
+          <div id="an-data" style="display:none">
+            <div class="kpi-row" style="margin-bottom:22px">
+              <div class="kpi kpi-total"><div class="kpi-icon-box">📊</div><div class="kpi-val" id="an-avg">—</div><div class="kpi-lbl">Average Score</div></div>
+              <div class="kpi kpi-good"><div class="kpi-icon-box">🏆</div><div class="kpi-val" id="an-top">—</div><div class="kpi-lbl">Top Score</div></div>
+              <div class="kpi kpi-avg"><div class="kpi-icon-box">📉</div><div class="kpi-val" id="an-low">—</div><div class="kpi-lbl">Lowest Score</div></div>
+              <div class="kpi kpi-poor"><div class="kpi-icon-box">📐</div><div class="kpi-val" id="an-pass">—</div><div class="kpi-lbl">Pass Rate (≥40%)</div></div>
+            </div>
+            <div class="charts-row">
+              <div class="chart-box"><h4>Performance Breakdown</h4><div class="chart-meta">Percentage by grade tier</div><div class="chart-canvas-wrap"><canvas id="pieChart2"></canvas></div></div>
+              <div class="chart-box"><h4>Score Histogram</h4><div class="chart-meta">Distribution across score bands</div><div class="chart-canvas-wrap"><canvas id="histChart"></canvas></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ══ MY FILES ══ -->
+        <div class="dsec" id="sec-files">
+          <div class="sec-header">
+            <div><div class="sec-title">My Files</div><div class="sec-sub" id="files-sub">Organize your class materials</div></div>
+            <div class="sec-actions">
+              <button class="tbtn tbtn-lime" onclick="openAppModal('folder')">📁 New Folder</button>
+              <button class="tbtn tbtn-primary" onclick="openAppModal('file')">+ Add File</button>
+            </div>
+          </div>
+          <!-- Loading -->
+          <div id="files-loading" style="display:none">
+            <div class="skel-row"><div class="skel" style="height:40px"></div><div class="skel" style="height:40px"></div><div class="skel" style="height:40px"></div></div>
+          </div>
+          <!-- Empty -->
+          <div id="files-empty" class="empty-state" style="display:none">
+            <span class="es-emoji">🗂️</span><h3>No Files Yet</h3>
+            <p>Create a folder or add a file to get started.</p>
+          </div>
+          <!-- Content -->
+          <div id="files-content" style="display:none">
+            <div style="font-size:.78rem;font-weight:700;color:#aaa;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:12px">Folders</div>
+            <div class="files-grid" id="foldersGrid"></div>
+            <div class="section-divider"></div>
+            <div style="font-size:.78rem;font-weight:700;color:#aaa;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:12px">Files</div>
+            <div class="file-list" id="filesList"></div>
+          </div>
+        </div>
+
+        <!-- ══ MY NOTES ══ -->
+        <div class="dsec" id="sec-notes">
+          <div class="sec-header">
+            <div><div class="sec-title">My Notes</div><div class="sec-sub" id="notes-sub">Capture ideas, lesson plans, and observations</div></div>
+            <div class="sec-actions">
+              <button class="tbtn tbtn-primary" onclick="openAppModal('note')">+ New Note</button>
+            </div>
+          </div>
+          <div id="notes-loading" style="display:none">
+            <div class="notes-grid"><div class="skel" style="height:180px"></div><div class="skel" style="height:180px"></div><div class="skel" style="height:180px"></div></div>
+          </div>
+          <div id="notes-empty" class="empty-state" style="display:none">
+            <span class="es-emoji">📝</span><h3>No Notes Yet</h3><p>Create your first note to capture important ideas.</p>
+          </div>
+          <div class="notes-grid" id="notesGrid" style="display:none"></div>
+        </div>
+
+        <!-- ══ TEAM MEMBERS ══ -->
+        <div class="dsec" id="sec-team">
+          <div class="sec-header">
+            <div><div class="sec-title">Team Members</div><div class="sec-sub" id="team-sub">Manage your co-teachers and staff</div></div>
+            <div class="sec-actions">
+              <button class="tbtn tbtn-primary" onclick="openAppModal('member')">+ Add Member</button>
+            </div>
+          </div>
+          <div id="team-loading" style="display:none">
+            <div class="members-grid"><div class="skel" style="height:160px"></div><div class="skel" style="height:160px"></div><div class="skel" style="height:160px"></div></div>
+          </div>
+          <div id="team-empty" class="empty-state" style="display:none">
+            <span class="es-emoji">🤝</span><h3>No Team Members</h3><p>Add co-teachers, TAs, or staff to your team.</p>
+          </div>
+          <div class="members-grid" id="membersGrid" style="display:none"></div>
+        </div>
+
+      </div><!-- /dash-content -->
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ STUDENT DASHBOARD ══════════════ -->
+<div id="student-dash" class="page">
+  <div class="std-wrap">
+    <div class="std-topbar">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div class="nav-hist-btns">
+          <button class="nav-hist-btn portal" id="navBack-student" onclick="navBack()" title="Go back" disabled>&#8592;</button>
+          <button class="nav-hist-btn portal" id="navFwd-student" onclick="navForward()" title="Go forward" disabled>&#8594;</button>
+        </div>
+        <div class="std-logo">EduPulse</div>
+      </div>
+      <button class="btn-portal-back" onclick="doSignOut()">Sign Out →</button>
+    </div>
+    <div class="std-hero sh-good" id="stdHeroCard">
+      <div class="std-profile">
+        <div class="std-big-av" id="stdAvatar">A</div>
+        <div class="std-info">
+          <div id="stdGradeBadge" class="gbb gbb-good">✅ Good Performance</div>
+          <h2 id="stdName">Student Name</h2>
+          <p id="stdEmail"><a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="2e5d5a5b4a4b405a6e5d4d46414142004b4a5b">[email&#160;protected]</a></p>
+        </div>
+      </div>
+      <div class="std-stats">
+        <div class="std-stat"><div class="std-stat-val" id="stdScore">—</div><div class="std-stat-label">Overall Score</div></div>
+        <div class="std-stat"><div class="std-stat-val" id="stdGradeLbl" style="color:var(--good)">—</div><div class="std-stat-label">Grade Tier</div></div>
+        <div class="std-stat"><div class="std-stat-val" id="stdSubject" style="color:var(--violet);font-size:1rem">—</div><div class="std-stat-label">Subject</div></div>
+      </div>
+      <div class="ring-row">
+        <div class="ring-container">
+          <svg width="130" height="130" viewBox="0 0 130 130">
+            <circle cx="65" cy="65" r="54" fill="none" stroke="#f0f0f0" stroke-width="11"/>
+            <circle id="stdRing" cx="65" cy="65" r="54" fill="none" stroke="#00d68f" stroke-width="11" stroke-linecap="round" stroke-dasharray="339.3" stroke-dashoffset="339.3" style="transition:stroke-dashoffset 1.4s cubic-bezier(.34,1.4,.64,1)"/>
+          </svg>
+          <div class="ring-center-label"><div class="ring-pct" id="ringPct">0%</div><div class="ring-sub">Score</div></div>
+        </div>
+        <div class="ring-text"><h3 id="ringTitle">Performance Summary</h3><p id="ringDesc">Loading…</p></div>
+      </div>
+    </div>
+    <div class="std-section-card"><h3>📚 Subject Performance</h3><div id="subjBars"></div></div>
+    <div class="feedback-grid">
+      <div class="fb-card"><h4>💡 Personalized Feedback</h4><p id="stdFeedback">Loading…</p></div>
+      <div class="fb-card"><h4>💬 Teacher Comments</h4><div class="comment-wrap"><p id="stdComment">No comments yet.</p><div class="comment-author" id="stdTeacherName">— Your Teacher</div></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ APP MODALS ══════════════ -->
+
+<!-- New Folder -->
+<div class="app-modal-back" id="modal-folder">
+  <div class="app-modal-card">
+    <button class="app-modal-x" onclick="closeAppModal('folder')">✕</button>
+    <div class="app-modal-title">New Folder</div>
+    <div class="app-modal-sub">Create a folder to organize your files</div>
+    <div class="fg"><label>Folder Name</label><input type="text" id="inp-folder-name" placeholder="e.g. Math Class 2025" maxlength="60"></div>
+    <div class="modal-err" id="err-folder"><span>⚠️</span><span id="err-folder-msg"></span></div>
+    <div class="app-modal-footer">
+      <button class="modal-cancel-btn" onclick="closeAppModal('folder')">Cancel</button>
+      <button class="modal-create-btn" id="btn-folder-create" onclick="submitFolder()">📁 Create Folder</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add File -->
+<div class="app-modal-back" id="modal-file">
+  <div class="app-modal-card">
+    <button class="app-modal-x" onclick="closeAppModal('file')">✕</button>
+    <div class="app-modal-title">Add File</div>
+    <div class="app-modal-sub">Save file metadata to your workspace</div>
+    <div class="fg"><label>File Name</label><input type="text" id="inp-file-name" placeholder="e.g. ClassReport_Q1.pdf" maxlength="80"></div>
+    <div class="fg"><label>File Size (optional)</label><input type="text" id="inp-file-size" placeholder="e.g. 2.4 MB"></div>
+    <div class="fg"><label>Folder (optional)</label><select id="inp-file-folder"><option value="">— No folder —</option></select></div>
+    <div class="modal-err" id="err-file"><span>⚠️</span><span id="err-file-msg"></span></div>
+    <div class="app-modal-footer">
+      <button class="modal-cancel-btn" onclick="closeAppModal('file')">Cancel</button>
+      <button class="modal-create-btn" id="btn-file-create" onclick="submitFile()">📄 Add File</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Note -->
+<div class="app-modal-back" id="modal-note">
+  <div class="app-modal-card">
+    <button class="app-modal-x" onclick="closeAppModal('note')">✕</button>
+    <div class="app-modal-title">New Note</div>
+    <div class="app-modal-sub">Capture ideas, plans, and observations</div>
+    <div class="fg"><label>Title</label><input type="text" id="inp-note-title" placeholder="e.g. Lesson plan — Chapter 4" maxlength="80"></div>
+    <div class="fg"><label>Content (optional)</label><textarea id="inp-note-content" placeholder="Write your note here…" style="min-height:110px"></textarea></div>
+    <div class="modal-err" id="err-note"><span>⚠️</span><span id="err-note-msg"></span></div>
+    <div class="app-modal-footer">
+      <button class="modal-cancel-btn" onclick="closeAppModal('note')">Cancel</button>
+      <button class="modal-create-btn" id="btn-note-create" onclick="submitNote()">📝 Create Note</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Member -->
+<div class="app-modal-back" id="modal-member">
+  <div class="app-modal-card">
+    <button class="app-modal-x" onclick="closeAppModal('member')">✕</button>
+    <div class="app-modal-title">Add Team Member</div>
+    <div class="app-modal-sub">Add a co-teacher, TA, or staff member</div>
+    <div class="fg"><label>Full Name</label><input type="text" id="inp-member-name" placeholder="e.g. Dr. Sarah Lee" maxlength="60"></div>
+    <div class="fg"><label>Role (optional)</label><input type="text" id="inp-member-role" placeholder="e.g. Teaching Assistant" maxlength="50"></div>
+    <div class="modal-err" id="err-member"><span>⚠️</span><span id="err-member-msg"></span></div>
+    <div class="app-modal-footer">
+      <button class="modal-cancel-btn" onclick="closeAppModal('member')">Cancel</button>
+      <button class="modal-create-btn" id="btn-member-create" onclick="submitMember()">🤝 Add Member</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast"><span id="toastIcon">✓</span><span id="toastMsg">—</span></div>
+
+<!-- ══════════════ JS ══════════════ -->
+<script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script><script>
+/* ── State ── */
+let allStudents=[], filtered=[], curPage=1;
+const PAGE=8;
+let chartPie=null,chartBar=null,chartPie2=null,chartHist=null;
+let authRole='teacher', authTab='login';
+let _folders=[], _files=[], _notes=[], _members=[];
+
+/* ── Undo/Redo ── */
+let _undoStack=[], _redoStack=[];
+function pushUndoState(){
+  _undoStack.push(JSON.stringify(allStudents));
+  if(_undoStack.length>50)_undoStack.shift();
+  _redoStack=[];
+  updateUndoRedoBtns();
+}
+function updateUndoRedoBtns(){
+  const u=document.getElementById('undoBtn'),r=document.getElementById('redoBtn');
+  if(u)u.disabled=_undoStack.length===0;
+  if(r)r.disabled=_redoStack.length===0;
+}
+function doUndo(){
+  if(_undoStack.length===0)return;
+  _redoStack.push(JSON.stringify(allStudents));
+  allStudents=JSON.parse(_undoStack.pop());
+  filtered=[...allStudents];curPage=1;
+  renderAfterUndoRedo();
+  updateUndoRedoBtns();
+  showToast('Undo successful','info');
+}
+function doRedo(){
+  if(_redoStack.length===0)return;
+  _undoStack.push(JSON.stringify(allStudents));
+  allStudents=JSON.parse(_redoStack.pop());
+  filtered=[...allStudents];curPage=1;
+  renderAfterUndoRedo();
+  updateUndoRedoBtns();
+  showToast('Redo successful','info');
+}
+function renderAfterUndoRedo(){
+  if(allStudents.length>0){
+    document.getElementById('ov-empty').style.display='none';
+    document.getElementById('ov-data').style.display='block';
+    document.getElementById('stu-empty').style.display='none';
+    document.getElementById('stu-table').style.display='block';
+    document.getElementById('an-empty').style.display='none';
+    document.getElementById('an-data').style.display='block';
+    filtered=[...allStudents];renderAll();
+  } else {
+    document.getElementById('ov-empty').style.display='block';
+    document.getElementById('ov-data').style.display='none';
+    document.getElementById('stu-empty').style.display='block';
+    document.getElementById('stu-table').style.display='none';
+    document.getElementById('an-empty').style.display='block';
+    document.getElementById('an-data').style.display='none';
+  }
+}
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!e.shiftKey&&!document.getElementById('authModal').classList.contains('open')){e.preventDefault();doUndo();}
+  if((e.ctrlKey||e.metaKey)&&(e.key==='y'||(e.key==='z'&&e.shiftKey))&&!document.getElementById('authModal').classList.contains('open')){e.preventDefault();doRedo();}
+  if(e.altKey&&e.key==='ArrowLeft'){e.preventDefault();navBack();}
+  if(e.altKey&&e.key==='ArrowRight'){e.preventDefault();navForward();}
+});
+
+/* ── Embedded Student Dataset (from uploaded CSV) ── */
+const STUDENT_DB = [{"id": "1", "name": "Student_1", "email": "student1@college.com", "math": 90.0, "physics": 57.0, "chemistry": 51.0, "english": 97.0, "cs": 67.0, "cgpa": 7.62}, {"id": "2", "name": "Student_2", "email": "student2@college.com", "math": 65.0, "physics": 64.0, "chemistry": 58.0, "english": 97.0, "cs": 56.0, "cgpa": 7.16}, {"id": "3", "name": "Student_3", "email": "student3@college.com", "math": 93.0, "physics": 97.0, "chemistry": 84.0, "english": 55.0, "cs": 87.0, "cgpa": 8.76}, {"id": "4", "name": "Student_4", "email": "student4@college.com", "math": 77.0, "physics": 52.0, "chemistry": 51.0, "english": 55.0, "cs": 63.0, "cgpa": 6.27}, {"id": "5", "name": "Student_5", "email": "student5@college.com", "math": 64.0, "physics": 82.0, "chemistry": 88.0, "english": 51.0, "cs": 85.0, "cgpa": 7.79}, {"id": "6", "name": "Student_6", "email": "student6@college.com", "math": 62.0, "physics": 95.0, "chemistry": 91.0, "english": 94.0, "cs": 84.0, "cgpa": 8.97}, {"id": "7", "name": "Student_7", "email": "student7@college.com", "math": 76.0, "physics": 64.0, "chemistry": 78.0, "english": 87.0, "cs": 67.0, "cgpa": 7.83}, {"id": "8", "name": "Student_8", "email": "student8@college.com", "math": 50.0, "physics": 98.0, "chemistry": 60.0, "english": 94.0, "cs": 77.0, "cgpa": 7.98}, {"id": "9", "name": "Student_9", "email": "student9@college.com", "math": 71.0, "physics": 67.0, "chemistry": 59.0, "english": 63.0, "cs": 98.0, "cgpa": 7.54}, {"id": "10", "name": "Student_10", "email": "student10@college.com", "math": 71.0, "physics": 56.0, "chemistry": 55.0, "english": 74.0, "cs": 56.0, "cgpa": 6.57}, {"id": "11", "name": "Student_11", "email": "student11@college.com", "math": 72.0, "physics": 72.0, "chemistry": 88.0, "english": 66.0, "cs": 52.0, "cgpa": 7.37}, {"id": "12", "name": "Student_12", "email": "student12@college.com", "math": 96.0, "physics": 79.0, "chemistry": 84.0, "english": 57.0, "cs": 74.0, "cgpa": 8.21}, {"id": "13", "name": "Student_13", "email": "student13@college.com", "math": 55.0, "physics": 85.0, "chemistry": 68.0, "english": 90.0, "cs": 89.0, "cgpa": 8.15}, {"id": "14", "name": "Student_14", "email": "student14@college.com", "math": 73.0, "physics": 86.0, "chemistry": 62.0, "english": 95.0, "cs": 54.0, "cgpa": 7.79}, {"id": "15", "name": "Student_15", "email": "student15@college.com", "math": 52.0, "physics": 92.0, "chemistry": 64.0, "english": 99.0, "cs": 68.0, "cgpa": 7.89}, {"id": "16", "name": "Student_16", "email": "student16@college.com", "math": 55.0, "physics": 64.0, "chemistry": 56.0, "english": 74.0, "cs": 67.0, "cgpa": 6.65}, {"id": "17", "name": "Student_17", "email": "student17@college.com", "math": 79.0, "physics": 90.0, "chemistry": 73.0, "english": 60.0, "cs": 73.0, "cgpa": 7.89}, {"id": "18", "name": "Student_18", "email": "student18@college.com", "math": 72.0, "physics": 63.0, "chemistry": 92.0, "english": 67.0, "cs": 94.0, "cgpa": 8.17}, {"id": "19", "name": "Student_19", "email": "student19@college.com", "math": 93.0, "physics": 91.0, "chemistry": 54.0, "english": 88.0, "cs": 90.0, "cgpa": 8.76}, {"id": "20", "name": "Student_20", "email": "student20@college.com", "math": 60.0, "physics": 84.0, "chemistry": 96.0, "english": 65.0, "cs": 60.0, "cgpa": 7.68}, {"id": "21", "name": "Student_21", "email": "student21@college.com", "math": 79.0, "physics": 74.0, "chemistry": 67.0, "english": 90.0, "cs": 94.0, "cgpa": 8.51}, {"id": "22", "name": "Student_22", "email": "student22@college.com", "math": 85.0, "physics": 64.0, "chemistry": 93.0, "english": 70.0, "cs": 99.0, "cgpa": 8.65}, {"id": "23", "name": "Student_23", "email": "student23@college.com", "math": 99.0, "physics": 53.0, "chemistry": 64.0, "english": 52.0, "cs": 70.0, "cgpa": 7.12}, {"id": "24", "name": "Student_24", "email": "student24@college.com", "math": 75.0, "physics": 67.0, "chemistry": 54.0, "english": 63.0, "cs": 86.0, "cgpa": 7.26}, {"id": "25", "name": "Student_25", "email": "student25@college.com", "math": 95.0, "physics": 70.0, "chemistry": 63.0, "english": 91.0, "cs": 81.0, "cgpa": 8.42}, {"id": "26", "name": "Student_26", "email": "student26@college.com", "math": 75.0, "physics": 91.0, "chemistry": 79.0, "english": 59.0, "cs": 66.0, "cgpa": 7.79}, {"id": "27", "name": "Student_27", "email": "student27@college.com", "math": 58.0, "physics": 65.0, "chemistry": 97.0, "english": 85.0, "cs": 84.0, "cgpa": 8.19}, {"id": "28", "name": "Student_28", "email": "student28@college.com", "math": 66.0, "physics": 97.0, "chemistry": 87.0, "english": 77.0, "cs": 87.0, "cgpa": 8.72}, {"id": "29", "name": "Student_29", "email": "student29@college.com", "math": 75.0, "physics": 73.0, "chemistry": 64.0, "english": 58.0, "cs": 82.0, "cgpa": 7.41}, {"id": "30", "name": "Student_30", "email": "student30@college.com", "math": 81.0, "physics": 55.0, "chemistry": 98.0, "english": 53.0, "cs": 57.0, "cgpa": 7.24}, {"id": "31", "name": "Student_31", "email": "student31@college.com", "math": 59.0, "physics": 90.0, "chemistry": 60.0, "english": 100.0, "cs": 93.0, "cgpa": 8.46}, {"id": "32", "name": "Student_32", "email": "student32@college.com", "math": 77.0, "physics": 88.0, "chemistry": 54.0, "english": 74.0, "cs": 74.0, "cgpa": 7.73}, {"id": "33", "name": "Student_33", "email": "student33@college.com", "math": 88.0, "physics": 79.0, "chemistry": 83.0, "english": 66.0, "cs": 85.0, "cgpa": 8.44}, {"id": "34", "name": "Student_34", "email": "student34@college.com", "math": 50.0, "physics": 93.0, "chemistry": 96.0, "english": 57.0, "cs": 93.0, "cgpa": 8.19}, {"id": "35", "name": "Student_35", "email": "student35@college.com", "math": 84.0, "physics": 98.0, "chemistry": 67.0, "english": 99.0, "cs": 91.0, "cgpa": 9.24}, {"id": "36", "name": "Student_36", "email": "student36@college.com", "math": 71.0, "physics": 57.0, "chemistry": 68.0, "english": 77.0, "cs": 60.0, "cgpa": 7.01}, {"id": "37", "name": "Student_37", "email": "student37@college.com", "math": 79.0, "physics": 50.0, "chemistry": 96.0, "english": 96.0, "cs": 66.0, "cgpa": 8.15}, {"id": "38", "name": "Student_38", "email": "student38@college.com", "math": 82.0, "physics": 98.0, "chemistry": 61.0, "english": 82.0, "cs": 56.0, "cgpa": 7.98}, {"id": "39", "name": "Student_39", "email": "student39@college.com", "math": 90.0, "physics": 69.0, "chemistry": 90.0, "english": 82.0, "cs": 88.0, "cgpa": 8.82}, {"id": "40", "name": "Student_40", "email": "student40@college.com", "math": 62.0, "physics": 59.0, "chemistry": 73.0, "english": 98.0, "cs": 60.0, "cgpa": 7.41}, {"id": "41", "name": "Student_41", "email": "student41@college.com", "math": 84.0, "physics": 99.0, "chemistry": 83.0, "english": 50.0, "cs": 88.0, "cgpa": 8.51}, {"id": "42", "name": "Student_42", "email": "student42@college.com", "math": 70.0, "physics": 81.0, "chemistry": 51.0, "english": 57.0, "cs": 73.0, "cgpa": 6.99}, {"id": "43", "name": "Student_43", "email": "student43@college.com", "math": 69.0, "physics": 65.0, "chemistry": 53.0, "english": 65.0, "cs": 86.0, "cgpa": 7.12}, {"id": "44", "name": "Student_44", "email": "student44@college.com", "math": 55.0, "physics": 55.0, "chemistry": 96.0, "english": 81.0, "cs": 54.0, "cgpa": 7.18}, {"id": "45", "name": "Student_45", "email": "student45@college.com", "math": 98.0, "physics": 84.0, "chemistry": 99.0, "english": 58.0, "cs": 58.0, "cgpa": 8.36}, {"id": "46", "name": "Student_46", "email": "student46@college.com", "math": 92.0, "physics": 80.0, "chemistry": 85.0, "english": 60.0, "cs": 66.0, "cgpa": 8.06}, {"id": "47", "name": "Student_47", "email": "student47@college.com", "math": 83.0, "physics": 88.0, "chemistry": 77.0, "english": 63.0, "cs": 84.0, "cgpa": 8.32}, {"id": "48", "name": "Student_48", "email": "student48@college.com", "math": 98.0, "physics": 96.0, "chemistry": 94.0, "english": 62.0, "cs": 95.0, "cgpa": 9.37}, {"id": "49", "name": "Student_49", "email": "student49@college.com", "math": 69.0, "physics": 75.0, "chemistry": 92.0, "english": 91.0, "cs": 73.0, "cgpa": 8.42}, {"id": "50", "name": "Student_50", "email": "student50@college.com", "math": 78.0, "physics": 83.0, "chemistry": 78.0, "english": 57.0, "cs": 65.0, "cgpa": 7.6}, {"id": "51", "name": "Student_51", "email": "student51@college.com", "math": 64.0, "physics": 54.0, "chemistry": 71.0, "english": 51.0, "cs": 87.0, "cgpa": 6.88}, {"id": "52", "name": "Student_52", "email": "student52@college.com", "math": 85.0, "physics": 64.0, "chemistry": 87.0, "english": 64.0, "cs": 50.0, "cgpa": 7.37}, {"id": "53", "name": "Student_53", "email": "student53@college.com", "math": 54.0, "physics": 95.0, "chemistry": 90.0, "english": 53.0, "cs": 64.0, "cgpa": 7.49}, {"id": "54", "name": "Student_54", "email": "student54@college.com", "math": 54.0, "physics": 52.0, "chemistry": 71.0, "english": 54.0, "cs": 82.0, "cgpa": 6.59}, {"id": "55", "name": "Student_55", "email": "student55@college.com", "math": 65.0, "physics": 67.0, "chemistry": 92.0, "english": 81.0, "cs": 63.0, "cgpa": 7.75}, {"id": "56", "name": "Student_56", "email": "student56@college.com", "math": 84.0, "physics": 58.0, "chemistry": 96.0, "english": 86.0, "cs": 86.0, "cgpa": 8.63}, {"id": "57", "name": "Student_57", "email": "student57@college.com", "math": 80.0, "physics": 65.0, "chemistry": 100.0, "english": 80.0, "cs": 76.0, "cgpa": 8.44}, {"id": "58", "name": "Student_58", "email": "student58@college.com", "math": 62.0, "physics": 56.0, "chemistry": 56.0, "english": 92.0, "cs": 77.0, "cgpa": 7.22}, {"id": "59", "name": "Student_59", "email": "student59@college.com", "math": 72.0, "physics": 77.0, "chemistry": 76.0, "english": 79.0, "cs": 96.0, "cgpa": 8.42}, {"id": "60", "name": "Student_60", "email": "student60@college.com", "math": 53.0, "physics": 93.0, "chemistry": 91.0, "english": 91.0, "cs": 56.0, "cgpa": 8.08}, {"id": "61", "name": "Student_61", "email": "student61@college.com", "math": 53.0, "physics": 75.0, "chemistry": 96.0, "english": 71.0, "cs": 56.0, "cgpa": 7.39}, {"id": "62", "name": "Student_62", "email": "student62@college.com", "math": 65.0, "physics": 62.0, "chemistry": 62.0, "english": 84.0, "cs": 78.0, "cgpa": 7.39}, {"id": "63", "name": "Student_63", "email": "student63@college.com", "math": 58.0, "physics": 77.0, "chemistry": 61.0, "english": 67.0, "cs": 79.0, "cgpa": 7.2}, {"id": "64", "name": "Student_64", "email": "student64@college.com", "math": 65.0, "physics": 54.0, "chemistry": 78.0, "english": 85.0, "cs": 56.0, "cgpa": 7.12}, {"id": "65", "name": "Student_65", "email": "student65@college.com", "math": 53.0, "physics": 91.0, "chemistry": 84.0, "english": 50.0, "cs": 55.0, "cgpa": 7.01}, {"id": "66", "name": "Student_66", "email": "student66@college.com", "math": 98.0, "physics": 65.0, "chemistry": 60.0, "english": 76.0, "cs": 81.0, "cgpa": 8.0}, {"id": "67", "name": "Student_67", "email": "student67@college.com", "math": 80.0, "physics": 63.0, "chemistry": 75.0, "english": 53.0, "cs": 60.0, "cgpa": 6.97}, {"id": "68", "name": "Student_68", "email": "student68@college.com", "math": 74.0, "physics": 50.0, "chemistry": 74.0, "english": 66.0, "cs": 100.0, "cgpa": 7.66}, {"id": "69", "name": "Student_69", "email": "student69@college.com", "math": 100.0, "physics": 79.0, "chemistry": 68.0, "english": 77.0, "cs": 94.0, "cgpa": 8.8}, {"id": "70", "name": "Student_70", "email": "student70@college.com", "math": 96.0, "physics": 100.0, "chemistry": 85.0, "english": 92.0, "cs": 95.0, "cgpa": 9.85}, {"id": "71", "name": "Student_71", "email": "student71@college.com", "math": 81.0, "physics": 59.0, "chemistry": 62.0, "english": 68.0, "cs": 63.0, "cgpa": 7.01}, {"id": "72", "name": "Student_72", "email": "student72@college.com", "math": 53.0, "physics": 87.0, "chemistry": 97.0, "english": 84.0, "cs": 53.0, "cgpa": 7.87}, {"id": "73", "name": "Student_73", "email": "student73@college.com", "math": 97.0, "physics": 70.0, "chemistry": 53.0, "english": 53.0, "cs": 87.0, "cgpa": 7.58}, {"id": "74", "name": "Student_74", "email": "student74@college.com", "math": 80.0, "physics": 82.0, "chemistry": 83.0, "english": 60.0, "cs": 53.0, "cgpa": 7.54}, {"id": "75", "name": "Student_75", "email": "student75@college.com", "math": 82.0, "physics": 55.0, "chemistry": 61.0, "english": 54.0, "cs": 88.0, "cgpa": 7.16}, {"id": "76", "name": "Student_76", "email": "student76@college.com", "math": 54.0, "physics": 93.0, "chemistry": 65.0, "english": 75.0, "cs": 57.0, "cgpa": 7.24}, {"id": "77", "name": "Student_77", "email": "student77@college.com", "math": 86.0, "physics": 65.0, "chemistry": 87.0, "english": 88.0, "cs": 52.0, "cgpa": 7.96}, {"id": "78", "name": "Student_78", "email": "student78@college.com", "math": 89.0, "physics": 55.0, "chemistry": 76.0, "english": 92.0, "cs": 87.0, "cgpa": 8.4}, {"id": "79", "name": "Student_79", "email": "student79@college.com", "math": 86.0, "physics": 83.0, "chemistry": 70.0, "english": 66.0, "cs": 63.0, "cgpa": 7.75}, {"id": "80", "name": "Student_80", "email": "student80@college.com", "math": 92.0, "physics": 95.0, "chemistry": 70.0, "english": 65.0, "cs": 66.0, "cgpa": 8.17}, {"id": "81", "name": "Student_81", "email": "student81@college.com", "math": 75.0, "physics": 58.0, "chemistry": 92.0, "english": 91.0, "cs": 69.0, "cgpa": 8.11}, {"id": "82", "name": "Student_82", "email": "student82@college.com", "math": 79.0, "physics": 70.0, "chemistry": 98.0, "english": 54.0, "cs": 50.0, "cgpa": 7.39}, {"id": "83", "name": "Student_83", "email": "student83@college.com", "math": 79.0, "physics": 89.0, "chemistry": 86.0, "english": 56.0, "cs": 54.0, "cgpa": 7.66}, {"id": "84", "name": "Student_84", "email": "student84@college.com", "math": 84.0, "physics": 63.0, "chemistry": 82.0, "english": 66.0, "cs": 58.0, "cgpa": 7.43}, {"id": "85", "name": "Student_85", "email": "student85@college.com", "math": 72.0, "physics": 54.0, "chemistry": 65.0, "english": 73.0, "cs": 68.0, "cgpa": 6.99}, {"id": "86", "name": "Student_86", "email": "student86@college.com", "math": 60.0, "physics": 78.0, "chemistry": 84.0, "english": 95.0, "cs": 69.0, "cgpa": 8.13}, {"id": "87", "name": "Student_87", "email": "student87@college.com", "math": 89.0, "physics": 91.0, "chemistry": 83.0, "english": 50.0, "cs": 92.0, "cgpa": 8.53}, {"id": "88", "name": "Student_88", "email": "student88@college.com", "math": 85.0, "physics": 69.0, "chemistry": 92.0, "english": 56.0, "cs": 58.0, "cgpa": 7.58}, {"id": "89", "name": "Student_89", "email": "student89@college.com", "math": 66.0, "physics": 57.0, "chemistry": 56.0, "english": 97.0, "cs": 85.0, "cgpa": 7.6}, {"id": "90", "name": "Student_90", "email": "student90@college.com", "math": 59.0, "physics": 67.0, "chemistry": 68.0, "english": 88.0, "cs": 63.0, "cgpa": 7.26}, {"id": "91", "name": "Student_91", "email": "student91@college.com", "math": 95.0, "physics": 71.0, "chemistry": 63.0, "english": 93.0, "cs": 90.0, "cgpa": 8.67}, {"id": "92", "name": "Student_92", "email": "student92@college.com", "math": 66.0, "physics": 82.0, "chemistry": 81.0, "english": 66.0, "cs": 53.0, "cgpa": 7.33}, {"id": "93", "name": "Student_93", "email": "student93@college.com", "math": 55.0, "physics": 90.0, "chemistry": 77.0, "english": 67.0, "cs": 52.0, "cgpa": 7.18}, {"id": "94", "name": "Student_94", "email": "student94@college.com", "math": 50.0, "physics": 71.0, "chemistry": 99.0, "english": 58.0, "cs": 90.0, "cgpa": 7.75}, {"id": "95", "name": "Student_95", "email": "student95@college.com", "math": 66.0, "physics": 60.0, "chemistry": 97.0, "english": 78.0, "cs": 85.0, "cgpa": 8.13}, {"id": "96", "name": "Student_96", "email": "student96@college.com", "math": 95.0, "physics": 77.0, "chemistry": 85.0, "english": 50.0, "cs": 57.0, "cgpa": 7.66}, {"id": "97", "name": "Student_97", "email": "student97@college.com", "math": 54.0, "physics": 94.0, "chemistry": 59.0, "english": 84.0, "cs": 52.0, "cgpa": 7.22}, {"id": "98", "name": "Student_98", "email": "student98@college.com", "math": 73.0, "physics": 87.0, "chemistry": 85.0, "english": 59.0, "cs": 77.0, "cgpa": 8.02}, {"id": "99", "name": "Student_99", "email": "student99@college.com", "math": 58.0, "physics": 52.0, "chemistry": 69.0, "english": 73.0, "cs": 100.0, "cgpa": 7.41}, {"id": "100", "name": "Student_100", "email": "student100@college.com", "math": 52.0, "physics": 72.0, "chemistry": 63.0, "english": 93.0, "cs": 65.0, "cgpa": 7.26}, {"id": "101", "name": "Student_101", "email": "student101@college.com", "math": 92.0, "physics": 56.0, "chemistry": 72.0, "english": 99.0, "cs": 85.0, "cgpa": 8.51}, {"id": "102", "name": "Student_102", "email": "student102@college.com", "math": 76.0, "physics": 89.0, "chemistry": 97.0, "english": 59.0, "cs": 65.0, "cgpa": 8.13}, {"id": "103", "name": "Student_103", "email": "student103@college.com", "math": 60.0, "physics": 61.0, "chemistry": 76.0, "english": 51.0, "cs": 61.0, "cgpa": 6.51}, {"id": "104", "name": "Student_104", "email": "student104@college.com", "math": 97.0, "physics": 71.0, "chemistry": 100.0, "english": 76.0, "cs": 92.0, "cgpa": 9.18}, {"id": "105", "name": "Student_105", "email": "student105@college.com", "math": 97.0, "physics": 65.0, "chemistry": 67.0, "english": 60.0, "cs": 100.0, "cgpa": 8.19}, {"id": "106", "name": "Student_106", "email": "student106@college.com", "math": 94.0, "physics": 56.0, "chemistry": 74.0, "english": 52.0, "cs": 80.0, "cgpa": 7.49}, {"id": "107", "name": "Student_107", "email": "student107@college.com", "math": 64.0, "physics": 62.0, "chemistry": 79.0, "english": 72.0, "cs": 69.0, "cgpa": 7.28}, {"id": "108", "name": "Student_108", "email": "student108@college.com", "math": 100.0, "physics": 64.0, "chemistry": 64.0, "english": 51.0, "cs": 92.0, "cgpa": 7.81}, {"id": "109", "name": "Student_109", "email": "student109@college.com", "math": 62.0, "physics": 75.0, "chemistry": 71.0, "english": 67.0, "cs": 54.0, "cgpa": 6.93}, {"id": "110", "name": "Student_110", "email": "student110@college.com", "math": 99.0, "physics": 67.0, "chemistry": 72.0, "english": 91.0, "cs": 82.0, "cgpa": 8.65}, {"id": "111", "name": "Student_111", "email": "student111@college.com", "math": 75.0, "physics": 93.0, "chemistry": 84.0, "english": 71.0, "cs": 51.0, "cgpa": 7.87}, {"id": "112", "name": "Student_112", "email": "student112@college.com", "math": 57.0, "physics": 66.0, "chemistry": 61.0, "english": 87.0, "cs": 66.0, "cgpa": 7.09}, {"id": "113", "name": "Student_113", "email": "student113@college.com", "math": 52.0, "physics": 56.0, "chemistry": 88.0, "english": 77.0, "cs": 72.0, "cgpa": 7.26}, {"id": "114", "name": "Student_114", "email": "student114@college.com", "math": 96.0, "physics": 100.0, "chemistry": 70.0, "english": 77.0, "cs": 88.0, "cgpa": 9.07}, {"id": "115", "name": "Student_115", "email": "student115@college.com", "math": 82.0, "physics": 57.0, "chemistry": 74.0, "english": 86.0, "cs": 62.0, "cgpa": 7.6}, {"id": "116", "name": "Student_116", "email": "student116@college.com", "math": 66.0, "physics": 52.0, "chemistry": 95.0, "english": 77.0, "cs": 50.0, "cgpa": 7.16}, {"id": "117", "name": "Student_117", "email": "student117@college.com", "math": 83.0, "physics": 84.0, "chemistry": 93.0, "english": 96.0, "cs": 97.0, "cgpa": 9.54}, {"id": "118", "name": "Student_118", "email": "student118@college.com", "math": 97.0, "physics": 92.0, "chemistry": 62.0, "english": 73.0, "cs": 77.0, "cgpa": 8.44}, {"id": "119", "name": "Student_119", "email": "student119@college.com", "math": 54.0, "physics": 92.0, "chemistry": 71.0, "english": 89.0, "cs": 70.0, "cgpa": 7.92}, {"id": "120", "name": "Student_120", "email": "student120@college.com", "math": 92.0, "physics": 57.0, "chemistry": 96.0, "english": 69.0, "cs": 82.0, "cgpa": 8.34}, {"id": "121", "name": "Student_121", "email": "student121@college.com", "math": 69.0, "physics": 92.0, "chemistry": 76.0, "english": 70.0, "cs": 75.0, "cgpa": 8.04}, {"id": "122", "name": "Student_122", "email": "student122@college.com", "math": 94.0, "physics": 68.0, "chemistry": 85.0, "english": 58.0, "cs": 62.0, "cgpa": 7.73}, {"id": "123", "name": "Student_123", "email": "student123@college.com", "math": 76.0, "physics": 92.0, "chemistry": 74.0, "english": 93.0, "cs": 97.0, "cgpa": 9.09}, {"id": "124", "name": "Student_124", "email": "student124@college.com", "math": 61.0, "physics": 89.0, "chemistry": 86.0, "english": 69.0, "cs": 75.0, "cgpa": 8.0}, {"id": "125", "name": "Student_125", "email": "student125@college.com", "math": 85.0, "physics": 50.0, "chemistry": 69.0, "english": 68.0, "cs": 63.0, "cgpa": 7.05}, {"id": "126", "name": "Student_126", "email": "student126@college.com", "math": 77.0, "physics": 100.0, "chemistry": 87.0, "english": 88.0, "cs": 91.0, "cgpa": 9.33}, {"id": "127", "name": "Student_127", "email": "student127@college.com", "math": 70.0, "physics": 79.0, "chemistry": 78.0, "english": 78.0, "cs": 93.0, "cgpa": 8.38}, {"id": "128", "name": "Student_128", "email": "student128@college.com", "math": 63.0, "physics": 82.0, "chemistry": 80.0, "english": 100.0, "cs": 100.0, "cgpa": 8.95}, {"id": "129", "name": "Student_129", "email": "student129@college.com", "math": 97.0, "physics": 60.0, "chemistry": 92.0, "english": 55.0, "cs": 68.0, "cgpa": 7.83}, {"id": "130", "name": "Student_130", "email": "student130@college.com", "math": 82.0, "physics": 92.0, "chemistry": 90.0, "english": 89.0, "cs": 71.0, "cgpa": 8.93}, {"id": "131", "name": "Student_131", "email": "student131@college.com", "math": 55.0, "physics": 98.0, "chemistry": 65.0, "english": 93.0, "cs": 69.0, "cgpa": 8.0}, {"id": "132", "name": "Student_132", "email": "student132@college.com", "math": 64.0, "physics": 62.0, "chemistry": 59.0, "english": 51.0, "cs": 52.0, "cgpa": 6.06}, {"id": "133", "name": "Student_133", "email": "student133@college.com", "math": 65.0, "physics": 80.0, "chemistry": 89.0, "english": 99.0, "cs": 54.0, "cgpa": 8.15}, {"id": "134", "name": "Student_134", "email": "student134@college.com", "math": 79.0, "physics": 76.0, "chemistry": 90.0, "english": 86.0, "cs": 62.0, "cgpa": 8.27}, {"id": "135", "name": "Student_135", "email": "student135@college.com", "math": 95.0, "physics": 94.0, "chemistry": 74.0, "english": 81.0, "cs": 75.0, "cgpa": 8.82}, {"id": "136", "name": "Student_136", "email": "student136@college.com", "math": 65.0, "physics": 59.0, "chemistry": 91.0, "english": 94.0, "cs": 50.0, "cgpa": 7.56}, {"id": "137", "name": "Student_137", "email": "student137@college.com", "math": 98.0, "physics": 99.0, "chemistry": 56.0, "english": 99.0, "cs": 77.0, "cgpa": 9.03}, {"id": "138", "name": "Student_138", "email": "student138@college.com", "math": 64.0, "physics": 61.0, "chemistry": 94.0, "english": 83.0, "cs": 79.0, "cgpa": 8.02}, {"id": "139", "name": "Student_139", "email": "student139@college.com", "math": 53.0, "physics": 85.0, "chemistry": 65.0, "english": 57.0, "cs": 79.0, "cgpa": 7.14}, {"id": "140", "name": "Student_140", "email": "student140@college.com", "math": 58.0, "physics": 79.0, "chemistry": 92.0, "english": 83.0, "cs": 85.0, "cgpa": 8.36}, {"id": "141", "name": "Student_141", "email": "student141@college.com", "math": 88.0, "physics": 70.0, "chemistry": 98.0, "english": 78.0, "cs": 89.0, "cgpa": 8.91}, {"id": "142", "name": "Student_142", "email": "student142@college.com", "math": 96.0, "physics": 82.0, "chemistry": 77.0, "english": 85.0, "cs": 78.0, "cgpa": 8.8}, {"id": "143", "name": "Student_143", "email": "student143@college.com", "math": 60.0, "physics": 97.0, "chemistry": 80.0, "english": 78.0, "cs": 66.0, "cgpa": 8.02}, {"id": "144", "name": "Student_144", "email": "student144@college.com", "math": 98.0, "physics": 65.0, "chemistry": 90.0, "english": 67.0, "cs": 99.0, "cgpa": 8.82}, {"id": "145", "name": "Student_145", "email": "student145@college.com", "math": 99.0, "physics": 83.0, "chemistry": 81.0, "english": 90.0, "cs": 65.0, "cgpa": 8.8}, {"id": "146", "name": "Student_146", "email": "student146@college.com", "math": 67.0, "physics": 78.0, "chemistry": 54.0, "english": 95.0, "cs": 68.0, "cgpa": 7.62}, {"id": "147", "name": "Student_147", "email": "student147@college.com", "math": 65.0, "physics": 67.0, "chemistry": 71.0, "english": 70.0, "cs": 84.0, "cgpa": 7.52}, {"id": "148", "name": "Student_148", "email": "student148@college.com", "math": 55.0, "physics": 58.0, "chemistry": 59.0, "english": 64.0, "cs": 74.0, "cgpa": 6.53}, {"id": "149", "name": "Student_149", "email": "student149@college.com", "math": 94.0, "physics": 59.0, "chemistry": 95.0, "english": 63.0, "cs": 54.0, "cgpa": 7.68}, {"id": "150", "name": "Student_150", "email": "student150@college.com", "math": 76.0, "physics": 76.0, "chemistry": 71.0, "english": 84.0, "cs": 79.0, "cgpa": 8.13}, {"id": "151", "name": "Student_151", "email": "student151@college.com", "math": 76.0, "physics": 53.0, "chemistry": 63.0, "english": 76.0, "cs": 74.0, "cgpa": 7.2}, {"id": "152", "name": "Student_152", "email": "student152@college.com", "math": 99.0, "physics": 87.0, "chemistry": 94.0, "english": 51.0, "cs": 98.0, "cgpa": 9.03}, {"id": "153", "name": "Student_153", "email": "student153@college.com", "math": 86.0, "physics": 74.0, "chemistry": 80.0, "english": 50.0, "cs": 72.0, "cgpa": 7.62}, {"id": "154", "name": "Student_154", "email": "student154@college.com", "math": 69.0, "physics": 98.0, "chemistry": 74.0, "english": 76.0, "cs": 84.0, "cgpa": 8.44}, {"id": "155", "name": "Student_155", "email": "student155@college.com", "math": 97.0, "physics": 97.0, "chemistry": 84.0, "english": 88.0, "cs": 64.0, "cgpa": 9.05}, {"id": "156", "name": "Student_156", "email": "student156@college.com", "math": 81.0, "physics": 64.0, "chemistry": 67.0, "english": 77.0, "cs": 81.0, "cgpa": 7.79}, {"id": "157", "name": "Student_157", "email": "student157@college.com", "math": 51.0, "physics": 74.0, "chemistry": 71.0, "english": 92.0, "cs": 93.0, "cgpa": 8.02}, {"id": "158", "name": "Student_158", "email": "student158@college.com", "math": 75.0, "physics": 96.0, "chemistry": 60.0, "english": 79.0, "cs": 58.0, "cgpa": 7.75}, {"id": "159", "name": "Student_159", "email": "student159@college.com", "math": 89.0, "physics": 84.0, "chemistry": 51.0, "english": 75.0, "cs": 87.0, "cgpa": 8.13}, {"id": "160", "name": "Student_160", "email": "student160@college.com", "math": 86.0, "physics": 92.0, "chemistry": 51.0, "english": 55.0, "cs": 91.0, "cgpa": 7.89}, {"id": "161", "name": "Student_161", "email": "student161@college.com", "math": 77.0, "physics": 58.0, "chemistry": 79.0, "english": 61.0, "cs": 53.0, "cgpa": 6.91}, {"id": "162", "name": "Student_162", "email": "student162@college.com", "math": 66.0, "physics": 74.0, "chemistry": 70.0, "english": 63.0, "cs": 79.0, "cgpa": 7.41}, {"id": "163", "name": "Student_163", "email": "student163@college.com", "math": 70.0, "physics": 71.0, "chemistry": 98.0, "english": 74.0, "cs": 67.0, "cgpa": 8.0}, {"id": "164", "name": "Student_164", "email": "student164@college.com", "math": 98.0, "physics": 76.0, "chemistry": 66.0, "english": 55.0, "cs": 80.0, "cgpa": 7.89}, {"id": "165", "name": "Student_165", "email": "student165@college.com", "math": 51.0, "physics": 97.0, "chemistry": 84.0, "english": 53.0, "cs": 72.0, "cgpa": 7.52}, {"id": "166", "name": "Student_166", "email": "student166@college.com", "math": 64.0, "physics": 91.0, "chemistry": 54.0, "english": 99.0, "cs": 91.0, "cgpa": 8.4}, {"id": "167", "name": "Student_167", "email": "student167@college.com", "math": 52.0, "physics": 98.0, "chemistry": 51.0, "english": 65.0, "cs": 62.0, "cgpa": 6.91}, {"id": "168", "name": "Student_168", "email": "student168@college.com", "math": 51.0, "physics": 89.0, "chemistry": 59.0, "english": 65.0, "cs": 58.0, "cgpa": 6.78}, {"id": "169", "name": "Student_169", "email": "student169@college.com", "math": 80.0, "physics": 92.0, "chemistry": 57.0, "english": 86.0, "cs": 63.0, "cgpa": 7.96}, {"id": "170", "name": "Student_170", "email": "student170@college.com", "math": 79.0, "physics": 94.0, "chemistry": 66.0, "english": 99.0, "cs": 73.0, "cgpa": 8.65}, {"id": "171", "name": "Student_171", "email": "student171@college.com", "math": 60.0, "physics": 88.0, "chemistry": 88.0, "english": 97.0, "cs": 95.0, "cgpa": 9.01}, {"id": "172", "name": "Student_172", "email": "student172@college.com", "math": 57.0, "physics": 99.0, "chemistry": 60.0, "english": 69.0, "cs": 56.0, "cgpa": 7.18}, {"id": "173", "name": "Student_173", "email": "student173@college.com", "math": 87.0, "physics": 51.0, "chemistry": 69.0, "english": 86.0, "cs": 93.0, "cgpa": 8.13}, {"id": "174", "name": "Student_174", "email": "student174@college.com", "math": 74.0, "physics": 75.0, "chemistry": 95.0, "english": 62.0, "cs": 54.0, "cgpa": 7.58}, {"id": "175", "name": "Student_175", "email": "student175@college.com", "math": 87.0, "physics": 94.0, "chemistry": 90.0, "english": 65.0, "cs": 56.0, "cgpa": 8.25}, {"id": "176", "name": "Student_176", "email": "student176@college.com", "math": 94.0, "physics": 99.0, "chemistry": 69.0, "english": 93.0, "cs": 88.0, "cgpa": 9.33}, {"id": "177", "name": "Student_177", "email": "student177@college.com", "math": 57.0, "physics": 100.0, "chemistry": 86.0, "english": 100.0, "cs": 52.0, "cgpa": 8.32}, {"id": "178", "name": "Student_178", "email": "student178@college.com", "math": 72.0, "physics": 84.0, "chemistry": 77.0, "english": 92.0, "cs": 73.0, "cgpa": 8.38}, {"id": "179", "name": "Student_179", "email": "student179@college.com", "math": 54.0, "physics": 82.0, "chemistry": 91.0, "english": 71.0, "cs": 50.0, "cgpa": 7.33}, {"id": "180", "name": "Student_180", "email": "student180@college.com", "math": 76.0, "physics": 81.0, "chemistry": 56.0, "english": 77.0, "cs": 73.0, "cgpa": 7.64}, {"id": "181", "name": "Student_181", "email": "student181@college.com", "math": 90.0, "physics": 79.0, "chemistry": 95.0, "english": 59.0, "cs": 77.0, "cgpa": 8.42}, {"id": "182", "name": "Student_182", "email": "student182@college.com", "math": 61.0, "physics": 96.0, "chemistry": 83.0, "english": 91.0, "cs": 67.0, "cgpa": 8.38}, {"id": "183", "name": "Student_183", "email": "student183@college.com", "math": 89.0, "physics": 84.0, "chemistry": 99.0, "english": 80.0, "cs": 79.0, "cgpa": 9.07}, {"id": "184", "name": "Student_184", "email": "student184@college.com", "math": 77.0, "physics": 96.0, "chemistry": 87.0, "english": 67.0, "cs": 70.0, "cgpa": 8.36}, {"id": "185", "name": "Student_185", "email": "student185@college.com", "math": 65.0, "physics": 55.0, "chemistry": 67.0, "english": 78.0, "cs": 65.0, "cgpa": 6.95}, {"id": "186", "name": "Student_186", "email": "student186@college.com", "math": 98.0, "physics": 79.0, "chemistry": 86.0, "english": 89.0, "cs": 92.0, "cgpa": 9.35}, {"id": "187", "name": "Student_187", "email": "student187@college.com", "math": 74.0, "physics": 71.0, "chemistry": 51.0, "english": 81.0, "cs": 70.0, "cgpa": 7.31}, {"id": "188", "name": "Student_188", "email": "student188@college.com", "math": 61.0, "physics": 81.0, "chemistry": 63.0, "english": 72.0, "cs": 66.0, "cgpa": 7.22}, {"id": "189", "name": "Student_189", "email": "student189@college.com", "math": 71.0, "physics": 67.0, "chemistry": 88.0, "english": 94.0, "cs": 67.0, "cgpa": 8.15}, {"id": "190", "name": "Student_190", "email": "student190@college.com", "math": 85.0, "physics": 50.0, "chemistry": 83.0, "english": 62.0, "cs": 55.0, "cgpa": 7.05}, {"id": "191", "name": "Student_191", "email": "student191@college.com", "math": 65.0, "physics": 96.0, "chemistry": 76.0, "english": 81.0, "cs": 85.0, "cgpa": 8.48}, {"id": "192", "name": "Student_192", "email": "student192@college.com", "math": 98.0, "physics": 65.0, "chemistry": 94.0, "english": 80.0, "cs": 91.0, "cgpa": 9.01}, {"id": "193", "name": "Student_193", "email": "student193@college.com", "math": 95.0, "physics": 81.0, "chemistry": 78.0, "english": 100.0, "cs": 51.0, "cgpa": 8.53}, {"id": "194", "name": "Student_194", "email": "student194@college.com", "math": 55.0, "physics": 68.0, "chemistry": 64.0, "english": 75.0, "cs": 94.0, "cgpa": 7.49}, {"id": "195", "name": "Student_195", "email": "student195@college.com", "math": 65.0, "physics": 69.0, "chemistry": 92.0, "english": 87.0, "cs": 73.0, "cgpa": 8.13}, {"id": "196", "name": "Student_196", "email": "student196@college.com", "math": 80.0, "physics": 85.0, "chemistry": 83.0, "english": 72.0, "cs": 77.0, "cgpa": 8.36}, {"id": "197", "name": "Student_197", "email": "student197@college.com", "math": 97.0, "physics": 85.0, "chemistry": 71.0, "english": 72.0, "cs": 94.0, "cgpa": 8.82}, {"id": "198", "name": "Student_198", "email": "student198@college.com", "math": 79.0, "physics": 67.0, "chemistry": 69.0, "english": 66.0, "cs": 64.0, "cgpa": 7.26}, {"id": "199", "name": "Student_199", "email": "student199@college.com", "math": 57.0, "physics": 96.0, "chemistry": 62.0, "english": 70.0, "cs": 57.0, "cgpa": 7.2}, {"id": "200", "name": "Student_200", "email": "student200@college.com", "math": 97.0, "physics": 84.0, "chemistry": 98.0, "english": 94.0, "cs": 61.0, "cgpa": 9.14}];
+
+/* ── Page history (Back / Forward) ── */
+let _pageHistory = [];   // stack of visited page IDs
+let _pageFuture  = [];   // stack of forward page IDs
+let _navLock = false;    // prevent history push during navBack/navForward
+
+function showPage(id){
+  document.querySelectorAll('.page').forEach(p=>{p.classList.remove('active');p.style.display='none'});
+  const el=document.getElementById(id);el.style.display='block';el.classList.add('active');window.scrollTo(0,0);
+  if(!_navLock){
+    // Only push if it's a different page than the current top
+    if(_pageHistory.length===0 || _pageHistory[_pageHistory.length-1]!==id){
+      _pageHistory.push(id);
+      _pageFuture=[];  // clear forward stack on fresh navigation
+    }
+  }
+  _updateNavBtns();
+}
+
+function _updateNavBtns(){
+  const canBack  = _pageHistory.length > 1;
+  const canFwd   = _pageFuture.length  > 0;
+  // Update all back buttons across every page header
+  document.querySelectorAll('[id^="navBack-"]').forEach(b=>{b.disabled=!canBack;});
+  document.querySelectorAll('[id^="navFwd-"]').forEach(b=>{b.disabled=!canFwd;});
+}
+
+function navBack(){
+  if(_pageHistory.length<=1) return;
+  _navLock=true;
+  const current=_pageHistory.pop();
+  _pageFuture.push(current);
+  const prev=_pageHistory[_pageHistory.length-1];
+  showPage(prev);
+  _navLock=false;
+  _updateNavBtns();
+}
+
+function navForward(){
+  if(_pageFuture.length===0) return;
+  _navLock=true;
+  const next=_pageFuture.pop();
+  _pageHistory.push(next);
+  showPage(next);
+  _navLock=false;
+  _updateNavBtns();
+}
+function goHome(){showPage('landing')}
+function scrollTo2(id){const el=document.getElementById(id);if(el)el.scrollIntoView({behavior:'smooth'})}
+function clearData(){pushUndoState();allStudents=[];filtered=[];curPage=1;document.getElementById('ov-empty').style.display='block';document.getElementById('ov-data').style.display='none';showToast('Data cleared','info')}
+
+/* ── Auth error ── */
+function showAuthError(msg){const el=document.getElementById('authError');document.getElementById('authErrorMsg').textContent=msg;el.classList.add('show');}
+function hideAuthError(){document.getElementById('authError').classList.remove('show')}
+
+/* ── Auth Modal ── */
+function openModal(tab='login'){
+  document.getElementById('authModal').classList.add('open');hideAuthError();
+  switchAuthTab(tab, document.getElementById(tab==='signup'?'tabSignup':'tabLogin'));
+}
+function closeModal(){document.getElementById('authModal').classList.remove('open');hideAuthError()}
+function switchAuthTab(tab,el){
+  authTab=tab;document.querySelectorAll('.mtab').forEach(t=>t.classList.remove('active'));if(el)el.classList.add('active');
+  document.getElementById('nameFieldWrap').style.display=tab==='signup'?'block':'none';hideAuthError();
+}
+function pickRole(role){
+  authRole=role;
+  document.getElementById('rpill-t').className='rpill'+(role==='teacher'?' on-teacher':'');
+  document.getElementById('rpill-s').className='rpill'+(role==='student'?' on-student':'');
+  const btn=document.getElementById('authSubmitBtn');
+  btn.className='submit-btn '+(role==='teacher'?'sb-teacher':'sb-student');
+  btn.innerHTML=role==='teacher'?'Enter Teacher Dashboard →':'View My Results →';
+  hideAuthError();
+}
+async function doAuth(){
+  const email=document.getElementById('authEmail').value.trim();
+  const password=document.getElementById('authPass').value;
+  const btn=document.getElementById('authSubmitBtn');
+  if(!email||!password){showAuthError('Please enter your email and password');return}
+  hideAuthError();btn.disabled=true;
+  const orig=btn.innerHTML;btn.innerHTML=`<span class="spinner"></span> ${authTab==='login'?'Signing in…':'Creating account…'}`;
+  const result=authTab==='login'?await window.firebaseSignIn(email,password):await window.firebaseSignUp(email,password);
+  btn.disabled=false;btn.innerHTML=orig;
+  if(result.error){showAuthError(result.error);return}
+  closeModal();
+  const user=result.user;
+  const dname=user.displayName||(user.email||'User').split('@')[0];
+  if(authRole==='teacher'){
+    document.getElementById('sidebarName').textContent=dname;
+    document.getElementById('sidebarEmail').textContent=user.email||'';
+    document.getElementById('sidebarAvatar').textContent=(dname[0]||'T').toUpperCase();
+    showPage('teacher-dash');switchSection('overview',null);
+    showToast(`Welcome back, ${dname}! 👋`,'success');
+    loadWorkspaceData();
+  } else {
+    const loginEmail=(user.email||'').toLowerCase().trim();
+    const sd=STUDENT_DB.find(s=>s.email.toLowerCase()===loginEmail);
+    if(!sd){
+      showAuthError('No student record found for this email. Contact your teacher.');
+      btn.disabled=false;btn.innerHTML=orig;
+      document.getElementById('authModal').classList.add('open');
+      return;
+    }
+    populateStudentDashFromDB(sd);
+    showPage('student-dash');showToast(`Welcome back, ${sd.name}! 🎓`,'success');
+  }
+}
+async function doSignOut(){
+  const r=await window.firebaseSignOut();
+  if(r.error){showToast('Sign-out failed','error');return}
+  allStudents=[];filtered=[];curPage=1;_folders=[];_files=[];_notes=[];_members=[];
+  document.getElementById('authEmail').value='';document.getElementById('authPass').value='';document.getElementById('authName').value='';
+  showPage('landing');showToast('Signed out successfully','info');
+}
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&document.getElementById('authModal').classList.contains('open'))doAuth()});
+
+/* ── Sections ── */
+function switchSection(id,btn){
+  document.querySelectorAll('.dsec').forEach(s=>s.classList.remove('on'));
+  document.getElementById('sec-'+id).classList.add('on');
+  document.querySelectorAll('.sb-item').forEach(i=>i.classList.remove('on'));
+  if(btn)btn.classList.add('on');
+  else{const map={overview:0,students:1,upload:2,analytics:3,files:4,notes:5,team:6};const items=document.querySelectorAll('.sb-item');if(items[map[id]])items[map[id]].classList.add('on')}
+  document.getElementById('breadcrumb').textContent=id==='files'?'My Files':id==='notes'?'My Notes':id==='team'?'Team Members':id.charAt(0).toUpperCase()+id.slice(1);
+  if(id==='files')loadFiles();
+  if(id==='notes')loadNotes();
+  if(id==='team')loadTeam();
+}
+
+/* ── File Upload ── */
+function handleDragOver(e){e.preventDefault();document.getElementById('uploadZone').classList.add('drag')}
+function handleDragLeave(){document.getElementById('uploadZone').classList.remove('drag')}
+function handleDrop(e){e.preventDefault();document.getElementById('uploadZone').classList.remove('drag');const f=e.dataTransfer.files[0];if(f)readFile(f)}
+function handleFileSelect(e){const f=e.target.files[0];if(f)readFile(f)}
+
+let _rawRows=[], _rawHeaders=[];
+
+function readFile(file){
+  const name=file.name.toLowerCase();
+  const isExcel=/\.(xlsx|xls|xlsm|xlsb|ods)$/.test(name);
+  const isCSV=/\.csv$/.test(name);
+  const isJSON=/\.json$/.test(name);
+  if(isExcel){
+    const r=new FileReader();
+    r.onload=ev=>{
+      try{
+        const wb=XLSX.read(ev.target.result,{type:'array'});
+        const ws=wb.Sheets[wb.SheetNames[0]];
+        const data=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+        if(data.length<2){showToast('Spreadsheet appears empty','error');return}
+        processRawData(data,file.name);
+      }catch(err){showToast('Could not read Excel file: '+err.message,'error');}
+    };
+    r.readAsArrayBuffer(file);
+  } else if(isCSV){
+    const r=new FileReader();
+    r.onload=ev=>{
+      const res=Papa.parse(ev.target.result,{header:false,skipEmptyLines:true});
+      if(res.data.length<2){showToast('CSV appears empty','error');return}
+      processRawData(res.data,file.name);
+    };
+    r.readAsText(file);
+  } else if(isJSON){
+    const r=new FileReader();
+    r.onload=ev=>{
+      try{
+        const d=JSON.parse(ev.target.result);
+        const rows=Array.isArray(d)?d:d.students||[];
+        if(!rows.length){showToast('No data found in JSON','error');return}
+        allStudents=rows;renderAll();
+        switchSection('overview',null);
+        showToast('Loaded '+allStudents.length+' students!','success');
+      }catch{showToast('Invalid JSON file','error')}
+    };
+    r.readAsText(file);
+  } else {
+    showToast('Unsupported file type. Use .xlsx, .xls, .xlsm, .xlsb, .ods, .csv or .json','error');
+  }
+}
+
+function processRawData(data,filename){
+  _rawHeaders=data[0].map(h=>String(h).trim()).filter(h=>h!=='');
+  const colCount=_rawHeaders.length;
+  _rawRows=data.slice(1).filter(row=>row.some(c=>String(c).trim()!=='')).map(row=>row.slice(0,colCount));
+  if(!_rawRows.length){showToast('No data rows found','error');return}
+  document.getElementById('upload-preview').style.display='block';
+  document.getElementById('preview-title').textContent='Preview: '+filename+' ('+_rawRows.length+' rows, '+colCount+' columns)';
+  document.getElementById('previewInfo').textContent='Showing first '+Math.min(5,_rawRows.length)+' of '+_rawRows.length+' rows · '+colCount+' columns detected';
+  const FIELDS=[
+    {key:'Name',    label:'Name',     icon:'👤',required:false,hint:'Student full name'},
+    {key:'Email',   label:'Email',    icon:'✉️',required:false,hint:'Contact email'},
+    {key:'Score',   label:'Score',    icon:'🎯',required:true, hint:'Numeric 0–100'},
+    {key:'Subject', label:'Subject',  icon:'📚',required:false,hint:'Subject/class'},
+    {key:'Comments',label:'Comments', icon:'💬',required:false,hint:'Teacher notes'},
+  ];
+  function autoDetect(field){
+    const fl=field.toLowerCase();
+    for(let i=0;i<_rawHeaders.length;i++){const hl=_rawHeaders[i].toLowerCase();if(hl===fl||hl.includes(fl)||fl.includes(hl))return String(i);}
+    const aliases={name:['student','full name','pupil','learner'],email:['e-mail','mail','contact'],score:['mark','marks','grade','result','total','pct','percent','percentage','points'],subject:['class','course','module','topic'],comments:['comment','note','notes','feedback','remark','remarks']};
+    if(aliases[fl]){for(const alias of aliases[fl]){for(let i=0;i<_rawHeaders.length;i++){if(_rawHeaders[i].toLowerCase().includes(alias))return String(i);}}}
+    return '';
+  }
+  const gridEl=document.getElementById('colMapperGrid');
+  gridEl.innerHTML=FIELDS.map(f=>{
+    const auto=autoDetect(f.key);
+    const opts='<option value="">— skip —</option>'+_rawHeaders.map((h,i)=>'<option value="'+i+'"'+(auto===String(i)?' selected':'')+'>'+esc(h)+'</option>').join('');
+    const req=f.required?'<span style="color:var(--violet);font-weight:800"> *</span>':'';
+    return '<div style="background:#fafafa;border:1.5px solid #eee;border-radius:12px;padding:14px">'
+      +'<div style="font-size:.68rem;font-weight:700;color:#aaa;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">'+f.icon+' '+f.label+req+'</div>'
+      +'<select id="map_'+f.key+'" style="width:100%;padding:8px 10px;border-radius:9px;border:1.5px solid #e0e0e0;font-size:.82rem;font-family:inherit;background:white;outline:none;cursor:pointer" onchange="refreshPreviewTable()">'+opts+'</select>'
+      +'<div style="font-size:.68rem;color:#ccc;margin-top:5px">'+f.hint+'</div>'
+      +'</div>';
+  }).join('');
+  refreshPreviewTable();
+}
+
+function getMapping(){
+  const keys=['Name','Email','Score','Subject','Comments'];
+  const m={};
+  keys.forEach(k=>{const sel=document.getElementById('map_'+k);if(sel&&sel.value!=='')m[k]=parseInt(sel.value);});
+  return m;
+}
+
+function refreshPreviewTable(){
+  const m=getMapping();
+  const previewRows=_rawRows.slice(0,5);
+  document.getElementById('previewHead').innerHTML='<tr>'+_rawHeaders.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr>';
+  document.getElementById('previewBody').innerHTML=previewRows.map(row=>'<tr>'+row.map(cell=>'<td>'+esc(String(cell))+'</td>').join('')+'</tr>').join('');
+  const mappedCols=Object.values(m);
+  document.querySelectorAll('#previewTable th').forEach((th,i)=>{
+    th.style.background=mappedCols.includes(i)?'rgba(155,109,255,.12)':'';
+    th.style.color=mappedCols.includes(i)?'var(--violet)':'';
+  });
+  const btn=document.getElementById('confirmUploadBtn');
+  if(m.Score===undefined){btn.style.opacity='0.45';btn.title='Map a Score column first';}
+  else{btn.style.opacity='1';btn.title='';}
+}
+
+function cancelUpload(){
+  document.getElementById('upload-preview').style.display='none';
+  document.getElementById('fileInput').value='';
+  _rawRows=[];_rawHeaders=[];
+}
+
+function confirmUpload(){
+  const m=getMapping();
+  if(m.Score===undefined){showToast('Please map a Score column first','error');return}
+  allStudents=[];
+  _rawRows.forEach((row,ri)=>{
+    const obj={};
+    obj.Score=String(row[m.Score]||'').replace(/[^0-9.]/g,'');
+    if(!obj.Score||isNaN(parseFloat(obj.Score)))return;
+    obj.Name   =m.Name!==undefined   ?String(row[m.Name]||'').trim()||('Row '+(ri+1)):'Row '+(ri+1);
+    obj.Email  =m.Email!==undefined  ?String(row[m.Email]||'').trim():'';
+    obj.Subject=m.Subject!==undefined?String(row[m.Subject]||'').trim():'';
+    obj.Comments=m.Comments!==undefined?String(row[m.Comments]||'').trim():'';
+    allStudents.push(obj);
+  });
+  if(!allStudents.length){showToast('No valid rows with numeric scores found','error');return}
+  pushUndoState();
+  cancelUpload();renderAll();
+  switchSection('overview',null);
+  showToast('Imported '+allStudents.length+' rows successfully!','success');
+}
+
+/* ── Grade logic ── */
+function grade(sc){const s=parseFloat(sc);if(s>75)return'good';if(s>=40)return'average';return'poor'}
+function gradeColor(g){return{good:'#00d68f',average:'#ffb800',poor:'#ff4d6d'}[g]}
+function gradeLabel(g){return{good:'Good',average:'Average',poor:'Poor'}[g]}
+function gradeBg(g){return{good:'linear-gradient(135deg,#00d68f,#00a86b)',average:'linear-gradient(135deg,#ffb800,#ff7a00)',poor:'linear-gradient(135deg,#ff4d6d,#c9184a)'}[g]}
+
+/* ── Render all ── */
+function renderAll(){
+  filtered=[...allStudents];updateKPIs();buildCharts();renderTable();renderStudentsTab();renderAnalytics();
+  document.getElementById('ov-empty').style.display='none';document.getElementById('ov-data').style.display='block';
+  document.getElementById('overviewSub').textContent=`Showing data for ${allStudents.length} students`;
+}
+function updateKPIs(){
+  const n=allStudents.length;const scores=allStudents.map(s=>parseFloat(s.Score)||0);const avg=n?(scores.reduce((a,b)=>a+b,0)/n).toFixed(1):0;
+  const gd=allStudents.filter(s=>grade(s.Score)==='good').length;const av=allStudents.filter(s=>grade(s.Score)==='average').length;const po=allStudents.filter(s=>grade(s.Score)==='poor').length;
+  document.getElementById('kpi-total').textContent=n;document.getElementById('kpi-avg-lbl').textContent=`Class Avg: ${avg}%`;
+  document.getElementById('kpi-good').textContent=gd;document.getElementById('kpi-good-pct').textContent=n?`${Math.round(gd/n*100)}% of class`:'—';
+  document.getElementById('kpi-avg').textContent=av;document.getElementById('kpi-avg-pct').textContent=n?`${Math.round(av/n*100)}% of class`:'—';
+  document.getElementById('kpi-poor').textContent=po;document.getElementById('kpi-poor-pct').textContent=n?`${Math.round(po/n*100)}% of class`:'—';
+}
+function buildCharts(){
+  const gd=allStudents.filter(s=>grade(s.Score)==='good').length;const av=allStudents.filter(s=>grade(s.Score)==='average').length;const po=allStudents.filter(s=>grade(s.Score)==='poor').length;
+  if(chartPie)chartPie.destroy();
+  chartPie=new Chart(document.getElementById('pieChart').getContext('2d'),{type:'doughnut',data:{labels:['Good','Average','Poor'],datasets:[{data:[gd,av,po],backgroundColor:['#00d68f','#ffb800','#ff4d6d'],borderColor:'#fff',borderWidth:3,hoverOffset:10}]},options:{responsive:true,maintainAspectRatio:false,cutout:'62%',plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>` ${ctx.parsed} students (${Math.round(ctx.parsed/allStudents.length*100)}%)`}}},onClick:(e,els)=>{if(!els.length)return;const gs=['good','average','poor'];document.getElementById('gradeFilter').value=gs[els[0].index];filterTable();}}});
+  const bands=['0–20','21–40','41–60','61–75','76–100'];const counts=[0,0,0,0,0];
+  allStudents.forEach(s=>{const sc=parseFloat(s.Score)||0;if(sc<=20)counts[0]++;else if(sc<=40)counts[1]++;else if(sc<=60)counts[2]++;else if(sc<=75)counts[3]++;else counts[4]++;});
+  if(chartBar)chartBar.destroy();
+  chartBar=new Chart(document.getElementById('barChart').getContext('2d'),{type:'bar',data:{labels:bands,datasets:[{label:'Students',data:counts,backgroundColor:['#ff4d6d','#ff8c69','#ffb800','#ffe066','#00d68f'],borderRadius:10,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,ticks:{stepSize:1},grid:{color:'rgba(0,0,0,0.04)'}},x:{grid:{display:false}}}}});
+}
+function filterTable(){
+  const q=document.getElementById('tableSearch').value.toLowerCase();const gf=document.getElementById('gradeFilter').value;
+  filtered=allStudents.filter(s=>{const mq=!q||s.Name?.toLowerCase().includes(q)||s.Email?.toLowerCase().includes(q);const mg=!gf||grade(s.Score)===gf;return mq&&mg;});curPage=1;renderTable();
+}
+function renderTable(){
+  const start=(curPage-1)*PAGE;const pageData=filtered.slice(start,start+PAGE);
+  document.getElementById('mainTableBody').innerHTML=pageData.map(s=>{
+    const g=grade(s.Score),sc=parseFloat(s.Score)||0,c=gradeColor(g),idx=allStudents.indexOf(s);
+    return `<tr onclick="viewStudent(${idx})"><td><div class="td-name-cell"><div class="td-av" style="background:${gradeBg(g)}">${(s.Name||'?').charAt(0)}</div>${esc(s.Name)}</div></td><td style="color:#aaa">${esc(s.Email||'—')}</td><td><span class="score-val sv-${g}">${sc}%</span></td><td><span class="gbadge gbadge-${g==='good'?'good':g==='average'?'avg':'poor'}">${gradeLabel(g)}</span></td><td style="color:#777">${esc(s.Subject||'—')}</td><td><div class="mini-bar-track"><div class="mini-bar-fill" style="width:${sc}%;background:${c}"></div></div></td><td><button class="row-action-btn rab-${g==='good'?'good':g==='average'?'avg':'poor'}" onclick="event.stopPropagation();viewStudent(${idx})">View →</button></td></tr>`;
+  }).join('');
+  const total=filtered.length;document.getElementById('tableInfo').textContent=`Showing ${total?Math.min(start+1,total):0}–${Math.min(start+PAGE,total)} of ${total}`;buildPagination(total);
+}
+function buildPagination(total){
+  const pages=Math.ceil(total/PAGE);const c=document.getElementById('pageBtns');c.innerHTML='';if(pages<=1)return;
+  const prev=mkBtn('‹',curPage===1,()=>{curPage--;renderTable()});c.appendChild(prev);
+  for(let p=1;p<=pages;p++){const b=mkBtn(p,false,()=>{curPage=p;renderTable()});if(p===curPage)b.classList.add('cur');c.appendChild(b);}
+  const next=mkBtn('›',curPage===pages,()=>{curPage++;renderTable()});c.appendChild(next);
+}
+function mkBtn(label,disabled,fn){const b=document.createElement('button');b.className='pg-btn';b.textContent=label;b.disabled=disabled;b.onclick=fn;return b;}
+function renderStudentsTab(){
+  if(!allStudents.length){document.getElementById('stu-empty').style.display='block';document.getElementById('stu-table').style.display='none';return;}
+  document.getElementById('stu-empty').style.display='none';document.getElementById('stu-table').style.display='block';buildStudentsTable(allStudents);
+}
+function filterStudents(){
+  const q=document.getElementById('stuSearch').value.toLowerCase();const gf=document.getElementById('stuFilter').value;
+  buildStudentsTable(allStudents.filter(s=>{const mq=!q||s.Name?.toLowerCase().includes(q)||s.Email?.toLowerCase().includes(q);const mg=!gf||grade(s.Score)===gf;return mq&&mg;}));
+}
+function buildStudentsTable(data){
+  document.getElementById('stuTableBody').innerHTML=data.map(s=>{
+    const g=grade(s.Score),sc=parseFloat(s.Score)||0,idx=allStudents.indexOf(s);
+    return `<tr><td><div class="td-name-cell"><div class="td-av" style="background:${gradeBg(g)}">${(s.Name||'?').charAt(0)}</div>${esc(s.Name)}</div></td><td style="color:#aaa">${esc(s.Email||'—')}</td><td><span class="score-val sv-${g}">${sc}%</span></td><td><span class="gbadge gbadge-${g==='good'?'good':g==='average'?'avg':'poor'}">${gradeLabel(g)}</span></td><td>${esc(s.Subject||'—')}</td><td style="color:#bbb;font-size:.78rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.Comments||'—')}</td><td><button class="row-action-btn rab-${g==='good'?'good':g==='average'?'avg':'poor'}" onclick="viewStudent(${idx})">Open →</button></td></tr>`;
+  }).join('');
+}
+function renderAnalytics(){
+  if(!allStudents.length)return;
+  const scores=allStudents.map(s=>parseFloat(s.Score)||0);const avg=(scores.reduce((a,b)=>a+b,0)/scores.length).toFixed(1);
+  document.getElementById('an-avg').textContent=avg+'%';document.getElementById('an-top').textContent=Math.max(...scores)+'%';
+  document.getElementById('an-low').textContent=Math.min(...scores)+'%';document.getElementById('an-pass').textContent=Math.round(allStudents.filter(s=>parseFloat(s.Score)>=40).length/allStudents.length*100)+'%';
+  document.getElementById('an-empty').style.display='none';document.getElementById('an-data').style.display='block';
+  const gd=allStudents.filter(s=>grade(s.Score)==='good').length;const av=allStudents.filter(s=>grade(s.Score)==='average').length;const po=allStudents.filter(s=>grade(s.Score)==='poor').length;
+  if(chartPie2)chartPie2.destroy();
+  chartPie2=new Chart(document.getElementById('pieChart2').getContext('2d'),{type:'pie',data:{labels:['Good','Average','Poor'],datasets:[{data:[gd,av,po],backgroundColor:['#00d68f','#ffb800','#ff4d6d'],borderWidth:3,borderColor:'#fff',hoverOffset:8}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{font:{size:11},padding:14}}}}});
+  const bands=['0–10','11–20','21–30','31–40','41–50','51–60','61–70','71–80','81–90','91–100'];const bc=Array(10).fill(0);
+  scores.forEach(sc=>{bc[Math.min(Math.floor(sc/10),9)]++;});const cols=bands.map((_,i)=>i<4?'#ff4d6d':i<7?'#ffb800':'#00d68f');
+  if(chartHist)chartHist.destroy();
+  chartHist=new Chart(document.getElementById('histChart').getContext('2d'),{type:'bar',data:{labels:bands,datasets:[{label:'Students',data:bc,backgroundColor:cols,borderRadius:8,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,ticks:{stepSize:1},grid:{color:'rgba(0,0,0,0.04)'}},x:{grid:{display:false}}}}});
+}
+
+/* ── Student Dashboard ── */
+function viewStudent(idx){
+  const s=allStudents[idx];if(!s)return;
+  const g=grade(s.Score),sc=parseFloat(s.Score)||0,c=gradeColor(g);
+  document.getElementById('stdName').textContent=s.Name||'Student';document.getElementById('stdEmail').textContent=s.Email||'—';
+  document.getElementById('stdScore').textContent=sc+'%';document.getElementById('stdScore').style.color=c;
+  document.getElementById('stdGradeLbl').textContent=gradeLabel(g);document.getElementById('stdGradeLbl').style.color=c;
+  document.getElementById('stdSubject').textContent=s.Subject||'—';document.getElementById('stdAvatar').textContent=(s.Name||'S').charAt(0);
+  document.getElementById('stdAvatar').style.background=gradeBg(g);document.getElementById('stdHeroCard').className='std-hero sh-'+g;
+  const gb=document.getElementById('stdGradeBadge');gb.textContent=g==='good'?'✅ Good Performance':g==='average'?'⚡ Average Performance':'⚠️ Needs Improvement';gb.className='gbb gbb-'+g;
+  const ring=document.getElementById('stdRing'),circ=2*Math.PI*54;ring.setAttribute('stroke',c);ring.setAttribute('stroke-dasharray',circ);ring.style.strokeDashoffset=circ;setTimeout(()=>{ring.style.strokeDashoffset=circ*(1-sc/100)},80);
+  document.getElementById('ringPct').textContent=sc+'%';document.getElementById('ringPct').style.color=c;
+  const titles={good:'Excellent Work! 🏆',average:'Keep Going! 💪',poor:'Need Support 📚'};const texts={good:'Outstanding work! Your score places you in the top tier. Keep pushing yourself with more challenging material.',average:"You're making solid progress! With focused study, you can reach the top tier. Identify where you lost marks and work on those topics.",poor:"Don't be discouraged. Your score indicates you need additional support. Please reach out to your teacher and review the core material."};
+  document.getElementById('ringTitle').textContent=titles[g];document.getElementById('ringDesc').textContent=texts[g];document.getElementById('stdFeedback').textContent=texts[g];
+  document.getElementById('stdComment').textContent=s.Comments||'No comments have been added yet.';document.getElementById('stdTeacherName').textContent='— '+(document.getElementById('sidebarName').textContent||'Your Teacher');
+  const subjects=s.Subject?[{name:s.Subject,score:sc},{name:'Assignments',score:Math.min(100,Math.max(0,sc+((Math.random()*18-9)|0)))},{name:'Participation',score:Math.min(100,Math.max(0,sc+((Math.random()*14-7)|0)))},{name:'Quiz Score',score:Math.min(100,Math.max(0,sc+((Math.random()*20-10)|0)))}]:[{name:'Overall',score:sc}];
+  document.getElementById('subjBars').innerHTML=subjects.map(sub=>{const sg=grade(sub.score),sc2=parseFloat(sub.score)||0;return `<div class="subj-row"><div class="subj-name">${esc(sub.name)}</div><div class="subj-bar"><div class="subj-fill" style="width:${sc2}%;background:${gradeColor(sg)}"></div></div><div class="subj-val" style="color:${gradeColor(sg)}">${sc2}%</div></div>`;}).join('');
+  showPage('student-dash');showToast(`Viewing ${s.Name}'s dashboard`,'info');
+}
+
+/* ── Student Dashboard from DB ── */
+function populateStudentDashFromDB(sd){
+  const subjects=[
+    {name:'Mathematics',score:sd.math},
+    {name:'Physics',score:sd.physics},
+    {name:'Chemistry',score:sd.chemistry},
+    {name:'English',score:sd.english},
+    {name:'Computer Science',score:sd.cs}
+  ];
+  const avg=Math.round(subjects.reduce((a,s)=>a+s.score,0)/subjects.length);
+  const g=grade(avg),c=gradeColor(g);
+  document.getElementById('stdName').textContent=sd.name;
+  document.getElementById('stdEmail').textContent=sd.email;
+  document.getElementById('stdScore').textContent=avg+'%';
+  document.getElementById('stdScore').style.color=c;
+  document.getElementById('stdGradeLbl').textContent=gradeLabel(g);
+  document.getElementById('stdGradeLbl').style.color=c;
+  document.getElementById('stdSubject').textContent='CGPA: '+sd.cgpa;
+  document.getElementById('stdAvatar').textContent=(sd.name||'S').charAt(0);
+  document.getElementById('stdAvatar').style.background=gradeBg(g);
+  document.getElementById('stdHeroCard').className='std-hero sh-'+g;
+  const gb=document.getElementById('stdGradeBadge');
+  gb.textContent=g==='good'?'✅ Good Performance':g==='average'?'⚡ Average Performance':'⚠️ Needs Improvement';
+  gb.className='gbb gbb-'+g;
+  const ring=document.getElementById('stdRing'),circ=2*Math.PI*54;
+  ring.setAttribute('stroke',c);ring.setAttribute('stroke-dasharray',circ);ring.style.strokeDashoffset=circ;
+  setTimeout(()=>{ring.style.strokeDashoffset=circ*(1-avg/100)},80);
+  document.getElementById('ringPct').textContent=avg+'%';
+  document.getElementById('ringPct').style.color=c;
+  const titles={good:'Excellent Work! 🏆',average:'Keep Going! 💪',poor:'Need Support 📚'};
+  const texts={good:'Outstanding performance! Your scores place you in the top tier. Keep pushing yourself with challenging material.',average:"You're making solid progress! With focused study, you can reach the top tier. Identify weaker subjects and work on those.",poor:"Don't be discouraged. Your scores indicate you need additional support. Please reach out to your teacher and review the core material."};
+  document.getElementById('ringTitle').textContent=titles[g];
+  document.getElementById('ringDesc').textContent=texts[g];
+  document.getElementById('stdFeedback').textContent=texts[g];
+  document.getElementById('stdComment').textContent='Keep working hard! Your CGPA is '+sd.cgpa+'.';
+  document.getElementById('stdTeacherName').textContent='— EduPulse System';
+  document.getElementById('subjBars').innerHTML=subjects.map(sub=>{
+    const sg=grade(sub.score),sc2=sub.score;
+    return `<div class="subj-row"><div class="subj-name">${esc(sub.name)}</div><div class="subj-bar"><div class="subj-fill" style="width:${sc2}%;background:${gradeColor(sg)}"></div></div><div class="subj-val" style="color:${gradeColor(sg)}">${sc2}%</div></div>`;
+  }).join('');
+}
+
+/* ── Load all workspace data on login ── */
+async function loadWorkspaceData(){
+  await Promise.all([loadFiles(),loadNotes(),loadTeam()]);
+}
+
+/* ── Sidebar badge counts ── */
+function updateBadges(){
+  document.getElementById('filesCount').textContent=_folders.length+_files.length;
+  document.getElementById('notesCount').textContent=_notes.length;
+  document.getElementById('teamCount').textContent=_members.length;
+}
+
+/* ════════ FILES ════════ */
+async function loadFiles(){
+  if(!window._firebaseUser)return;
+  showFilesState('loading');
+  try{
+    [_folders,_files]=await Promise.all([window.fsGetFolders(),window.fsGetFiles()]);
+    renderFiles();
+  }catch(e){showToast('Failed to load files','error');showFilesState('empty');}
+}
+function showFilesState(state){
+  document.getElementById('files-loading').style.display=state==='loading'?'block':'none';
+  document.getElementById('files-empty').style.display=state==='empty'?'block':'none';
+  document.getElementById('files-content').style.display=state==='content'?'block':'none';
+}
+function renderFiles(){
+  const total=_folders.length+_files.length;
+  if(total===0){showFilesState('empty');updateBadges();return;}
+  showFilesState('content');
+  document.getElementById('files-sub').textContent=`${_folders.length} folder${_folders.length!==1?'s':''}, ${_files.length} file${_files.length!==1?'s':''}`;
+  // Folders
+  const fg=document.getElementById('foldersGrid');
+  if(_folders.length===0){fg.innerHTML='<p style="color:#bbb;font-size:.84rem;grid-column:1/-1">No folders yet.</p>';}
+  else{fg.innerHTML=_folders.map(f=>`<div class="folder-card"><button class="item-del-btn" onclick="deleteFolder('${f.id}')">✕</button><div class="folder-icon">📁</div><div class="folder-name">${esc(f.name)}</div><div class="folder-meta">Created ${fmtDate(f.createdAt)}</div></div>`).join('');}
+  // Files
+  const fl=document.getElementById('filesList');
+  if(_files.length===0){fl.innerHTML='<div style="padding:28px;text-align:center;color:#bbb;font-size:.84rem">No files yet — add one above.</div>';}
+  else{
+    fl.innerHTML=_files.map(f=>{
+      const folder=_folders.find(fo=>fo.id===f.folderId);
+      return `<div class="file-item"><div class="file-type-icon">📄</div><div class="file-info"><div class="file-name">${esc(f.name)}</div><div class="file-meta">${f.size?esc(f.size)+' · ':''}${fmtDate(f.createdAt)}</div></div>${folder?`<span class="file-badge">📁 ${esc(folder.name)}</span>`:''}<button class="item-del-btn" onclick="deleteFile('${f.id}')">✕</button></div>`;
+    }).join('');
+  }
+  updateBadges();
+}
+async function deleteFolder(id){
+  _folders=_folders.filter(f=>f.id!==id);renderFiles();
+  try{await window.fsDeleteFolder(id);showToast('Folder deleted','info');}
+  catch{showToast('Failed to delete','error');await loadFiles();}
+}
+async function deleteFile(id){
+  _files=_files.filter(f=>f.id!==id);renderFiles();
+  try{await window.fsDeleteFile(id);showToast('File removed','info');}
+  catch{showToast('Failed to delete','error');await loadFiles();}
+}
+
+/* ════════ NOTES ════════ */
+async function loadNotes(){
+  if(!window._firebaseUser)return;
+  showNotesState('loading');
+  try{_notes=await window.fsGetNotes();renderNotes();}
+  catch{showToast('Failed to load notes','error');showNotesState('empty');}
+}
+function showNotesState(state){
+  document.getElementById('notes-loading').style.display=state==='loading'?'block':'none';
+  document.getElementById('notes-empty').style.display=state==='empty'?'block':'none';
+  document.getElementById('notesGrid').style.display=state==='content'?'grid':'none';
+}
+function renderNotes(){
+  if(_notes.length===0){showNotesState('empty');updateBadges();return;}
+  showNotesState('content');
+  document.getElementById('notes-sub').textContent=`${_notes.length} note${_notes.length!==1?'s':''}`;
+  document.getElementById('notesGrid').innerHTML=_notes.map(n=>`
+    <div class="note-card">
+      <div class="note-title">${esc(n.title)}</div>
+      ${n.content?`<div class="note-content">${esc(n.content)}</div>`:`<div class="note-empty-content">No content</div>`}
+      <div class="note-footer">
+        <span class="note-date">${fmtDate(n.createdAt)}</span>
+        <button class="note-del-btn" onclick="deleteNote('${n.id}')">✕</button>
+      </div>
+    </div>`).join('');
+  updateBadges();
+}
+async function deleteNote(id){
+  _notes=_notes.filter(n=>n.id!==id);renderNotes();
+  try{await window.fsDeleteNote(id);showToast('Note deleted','info');}
+  catch{showToast('Failed to delete','error');await loadNotes();}
+}
+
+/* ════════ TEAM MEMBERS ════════ */
+async function loadTeam(){
+  if(!window._firebaseUser)return;
+  showTeamState('loading');
+  try{_members=await window.fsGetMembers();renderTeam();}
+  catch{showToast('Failed to load team','error');showTeamState('empty');}
+}
+function showTeamState(state){
+  document.getElementById('team-loading').style.display=state==='loading'?'block':'none';
+  document.getElementById('team-empty').style.display=state==='empty'?'block':'none';
+  document.getElementById('membersGrid').style.display=state==='content'?'grid':'none';
+}
+const MEMBER_COLORS=['linear-gradient(135deg,#9b6dff,#5b21b6)','linear-gradient(135deg,#00e5ff,#006fff)','linear-gradient(135deg,#b8ff35,#6fcf00)','linear-gradient(135deg,#ff4d8d,#ff1744)','linear-gradient(135deg,#ffb800,#ff7a00)','linear-gradient(135deg,#00d68f,#00a86b)'];
+function renderTeam(){
+  if(_members.length===0){showTeamState('empty');updateBadges();return;}
+  showTeamState('content');
+  document.getElementById('team-sub').textContent=`${_members.length} member${_members.length!==1?'s':''}`;
+  document.getElementById('membersGrid').innerHTML=_members.map((m,i)=>`
+    <div class="member-card">
+      <button class="member-del-btn" onclick="deleteMember('${m.id}')">✕</button>
+      <div class="member-av" style="background:${MEMBER_COLORS[i%MEMBER_COLORS.length]}">${(m.name||'?').charAt(0).toUpperCase()}</div>
+      <div class="member-name">${esc(m.name)}</div>
+      ${m.role?`<span class="member-role">${esc(m.role)}</span>`:'<span class="member-role" style="background:rgba(0,0,0,.04);color:#aaa;border-color:#eee">No role set</span>'}
+      <div class="member-date">Added ${fmtDate(m.createdAt)}</div>
+    </div>`).join('');
+  updateBadges();
+}
+async function deleteMember(id){
+  _members=_members.filter(m=>m.id!==id);renderTeam();
+  try{await window.fsDeleteMember(id);showToast('Member removed','info');}
+  catch{showToast('Failed to delete','error');await loadTeam();}
+}
+
+/* ════════ APP MODALS ════════ */
+function openAppModal(type){
+  // Populate folder dropdown for file modal
+  if(type==='file'){
+    const sel=document.getElementById('inp-file-folder');
+    sel.innerHTML='<option value="">— No folder —</option>'+_folders.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join('');
+  }
+  document.getElementById(`modal-${type}`).classList.add('open');
+  const firstInput=document.querySelector(`#modal-${type} input`);if(firstInput)setTimeout(()=>firstInput.focus(),80);
+}
+function closeAppModal(type){
+  document.getElementById(`modal-${type}`).classList.remove('open');
+  // Reset inputs
+  document.querySelectorAll(`#modal-${type} input,#modal-${type} textarea`).forEach(el=>el.value='');
+  document.getElementById(`err-${type}`).classList.remove('show');
+  const btn=document.getElementById(`btn-${type}-create`);if(btn){btn.disabled=false;btn.innerHTML=btn.innerHTML.replace(/<span class="spinner"><\/span>\s*/,'');}
+}
+function showModalErr(type,msg){const el=document.getElementById(`err-${type}`);document.getElementById(`err-${type}-msg`).textContent=msg;el.classList.add('show');}
+function setModalLoading(type,loading){
+  const btn=document.getElementById(`btn-${type}-create`);btn.disabled=loading;
+  if(loading)btn.innerHTML=`<span class="spinner"></span> Saving…`;
+  else btn.innerHTML=btn.getAttribute('data-orig')||btn.innerHTML;
+}
+// Store original button text
+document.querySelectorAll('.modal-create-btn').forEach(b=>b.setAttribute('data-orig',b.innerHTML));
+
+// Close on backdrop click
+document.querySelectorAll('.app-modal-back').forEach(back=>{back.addEventListener('click',e=>{if(e.target===back){const type=back.id.replace('modal-','');closeAppModal(type);}});});
+
+/* ── Submit Folder ── */
+async function submitFolder(){
+  const name=document.getElementById('inp-folder-name').value.trim();
+  if(!name){showModalErr('folder','Please enter a folder name');return;}
+  setModalLoading('folder',true);
+  try{
+    const folder=await window.fsCreateFolder(name);
+    _folders.unshift(folder);renderFiles();closeAppModal('folder');
+    switchSection('files',document.getElementById('sb-files'));
+    showToast(`Folder "${name}" created`,'success');
+  }catch(e){showModalErr('folder','Failed to save. Please try again.');setModalLoading('folder',false);}
+}
+
+/* ── Submit File ── */
+async function submitFile(){
+  const name=document.getElementById('inp-file-name').value.trim();
+  const size=document.getElementById('inp-file-size').value.trim();
+  const folderId=document.getElementById('inp-file-folder').value;
+  if(!name){showModalErr('file','Please enter a file name');return;}
+  setModalLoading('file',true);
+  try{
+    const file=await window.fsCreateFile(name,folderId||null,size||null);
+    _files.unshift(file);renderFiles();closeAppModal('file');
+    switchSection('files',document.getElementById('sb-files'));
+    showToast(`"${name}" added`,'success');
+  }catch(e){showModalErr('file','Failed to save. Please try again.');setModalLoading('file',false);}
+}
+
+/* ── Submit Note ── */
+async function submitNote(){
+  const title=document.getElementById('inp-note-title').value.trim();
+  const content=document.getElementById('inp-note-content').value.trim();
+  if(!title){showModalErr('note','Please enter a note title');return;}
+  setModalLoading('note',true);
+  try{
+    const note=await window.fsCreateNote(title,content);
+    _notes.unshift(note);renderNotes();closeAppModal('note');
+    switchSection('notes',document.getElementById('sb-notes'));
+    showToast(`Note "${title}" saved`,'success');
+  }catch(e){showModalErr('note','Failed to save. Please try again.');setModalLoading('note',false);}
+}
+
+/* ── Submit Member ── */
+async function submitMember(){
+  const name=document.getElementById('inp-member-name').value.trim();
+  const role=document.getElementById('inp-member-role').value.trim();
+  if(!name){showModalErr('member','Please enter the member\'s name');return;}
+  setModalLoading('member',true);
+  try{
+    const member=await window.fsCreateMember(name,role);
+    _members.unshift(member);renderTeam();closeAppModal('member');
+    switchSection('team',document.getElementById('sb-team'));
+    showToast(`${name} added to your team`,'success');
+  }catch(e){showModalErr('member','Failed to save. Please try again.');setModalLoading('member',false);}
+}
+
+/* Enter key for modals */
+['folder','file','note','member'].forEach(type=>{
+  document.getElementById(`modal-${type}`).addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();document.getElementById(`btn-${type}-create`).click();}});
+});
+
+/* ── Utils ── */
+function fmtDate(ts){
+  if(!ts)return'—';
+  const d=ts.toDate?ts.toDate():new Date(ts);
+  return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+}
+function showToast(msg,type='success'){
+  const t=document.getElementById('toast');const icons={success:'✓',error:'✗',info:'ℹ'};
+  t.className='toast t-'+type;document.getElementById('toastMsg').textContent=msg;document.getElementById('toastIcon').textContent=icons[type]||'✓';
+  t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3500);
+}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+
+showPage('landing');
+</script>
+
+<!--
+════════════════════════════════════════════
+FIRESTORE SECURITY RULES
+Deploy in Firebase Console → F
